@@ -1,0 +1,63 @@
+name: Build RAX3000M NAND
+
+on:
+  workflow_dispatch:          # 手动触发：仓库 Actions 标签页 → Run workflow
+  # schedule:                  # 如需每周自动编译，取消下面两行注释
+  #   - cron: "0 18 * * 5"    # UTC 周五 18:00 = 北京时间周六 02:00（60 天无活动会自动停用）
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330      # 留 30 分钟余量，低于 GitHub 6 小时硬上限
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 依赖清单依据 openwrt v25.12.6 官方 README（binutils bzip2 diff find flex
+      # gawk gcc getopt grep install libc-dev libz-dev make4.1+ perl python3.7+
+      # rsync subversion unzip which），runner 预装项省略，补齐编译常用项。
+      # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，25.12 不需要）。
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync subversion swig unzip zlib1g-dev file wget
+
+      - name: Clone OpenWrt source
+        run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
+
+      # 追加 OpenClash 第三方 feed（用 echo 而非 heredoc，避免 YAML 缩进污染 feed 行）
+      - name: Setup feeds (official + OpenClash)
+        working-directory: openwrt
+        run: |
+          echo "src-git openclash https://github.com/vernesong/OpenClash" >> feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply config (repo root .config)
+        run: cp .config openwrt/.config
+
+      - name: Defconfig and download
+        working-directory: openwrt
+        run: |
+          make defconfig
+          make download -j8
+
+      - name: Compile
+        working-directory: openwrt
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Show firmware output
+        run: |
+          echo "=== firmware output ==="
+          ls -lh openwrt/bin/targets/mediatek/filogic/
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-nand
+          path: openwrt/bin/targets/mediatek/filogic/
+          retention-days: 90
