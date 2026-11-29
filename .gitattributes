@@ -1,0 +1,22 @@
+# 保证仓库内文本文件以 LF 存储、且在所有平台检出为 LF。
+#
+# 背景：开发机 Windows 的 git 配置 core.autocrlf=true，会把 LF 文件转成 CRLF
+# 存入仓库对象；GitHub Actions 的 Linux runner 检出后就是 CRLF，会导致：
+#   1) files/etc/uci-defaults/99-rax3000m-custom 由 /bin/sh 读取时出现
+#      "not found" / "\r: command not found"，首次启动预置静默失败；
+#   2) .config 带 \r，kconfig 解析出异常符号名（defconfig 行为不可预期）。
+# 因此在仓库级强制 LF，不依赖任何机器的本地 autocrlf 设置。
+* text=auto eol=lf
+
+# 显式点名关键文件（无扩展名或 shell 脚本的文件，text=auto 判定可能不稳）
+.config text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+files/etc/uci-defaults/* text eol=lf
+
+# 二进制不参与转换
+*.bin binary
+*.itb binary
+*.fip binary
+*.zst binary

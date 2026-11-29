@@ -1,0 +1,32 @@
+#!/bin/sh
+# 首次启动（firstboot）执行一次后自删。作用：
+#   1) LAN IP 预置为 192.168.2.1（OpenWrt 25.12 默认是 192.168.10.1，与现网不一致）
+#   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
+#
+# 机制说明（OpenWrt 25.12 源码级确认）：
+#   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
+#     （include/image.mk: $(call prepare_rootfs,...,$(TOPDIR)/files)）
+#   - /etc/init.d/boot 的 uci_apply_defaults() 在「子 shell」中 source 本脚本，
+#     故 exit 0 是安全的（只退出子 shell）；uci commit 由外层统一执行，此处不 commit。
+#   - 脚本返回 0 才会被删除（= 成功）；非 0 则下次启动重试。
+#   - 25.12 包管理器是 apk：包本体包名 apk-mbedtls（装 /usr/bin/apk），
+#     官方源列表在 /etc/apk/repositories.d/distfeeds.list
+#     （package/base-files/Makefile: FeedSourcesAppendAPK -> 该路径）。
+#     同目录的 customfeeds.list 是空模板（供自定义 feed），不改。
+
+# 1) LAN IP = 192.168.2.1
+uci set network.lan.ipaddr='192.168.2.1'
+
+# 2) apk 源 -> 清华镜像
+#    官方: https://downloads.openwrt.org/releases/25.12.6/...
+#    清华: https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases/25.12.6/...
+# 只在文件存在时替换；不存在则跳过（保持官方源），避免误改导致 apk 完全不可用。
+APK_SRC=/etc/apk/repositories.d/distfeeds.list
+if [ -f "$APK_SRC" ]; then
+    sed -i 's#https://downloads.openwrt.org#https://mirrors.tuna.tsinghua.edu.cn/openwrt#g' "$APK_SRC"
+    logger -t 99-rax3000m-custom "apk 源已切到清华镜像: $APK_SRC"
+else
+    logger -t 99-rax3000m-custom "警告: 未找到 $APK_SRC，保留默认包源"
+fi
+
+exit 0

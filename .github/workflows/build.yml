@@ -18,32 +18,73 @@ jobs:
       # gawk gcc getopt grep install libc-dev libz-dev make4.1+ perl python3.7+
       # rsync subversion unzip which），runner 预装项省略，补齐编译常用项。
       # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，25.12 不需要）。
+      # bzip2 + libbz2-dev：官方清单里的 bzip2（+ 部分源码的 tar.bz2 解包），
+      #   ubuntu runner 未预装，缺了会在下载阶段报错。
       - name: Install toolchain
         run: |
           sudo apt-get update
           sudo apt-get -y install build-essential clang flex bison g++ gawk \
             gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
-            python3-setuptools rsync subversion swig unzip zlib1g-dev file wget
+            python3-setuptools rsync subversion swig unzip zlib1g-dev file wget \
+            bzip2 libbz2-dev
 
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # 追加 OpenClash 第三方 feed（用 echo 而非 heredoc，避免 YAML 缩进污染 feed 行）
-      - name: Setup feeds (official + OpenClash)
+      # 追加 PassWall 第三方 feed（luci-app-passwall + 依赖包；用 echo 而非 heredoc，
+      # 避免 YAML 缩进污染 feed 行）。openclash 已按用户拍板弃用。
+      # 源：Openwrt-Passwall/openwrt-passwall（官方组织账号，原 xiaorouji 迁移后，
+      # 2026-11-29 git ls-remote 验证 9f703eb）+ openwrt-passwall-packages（1ad2270）。
+      # 注意：原 xiaorouji/openwrt-passwall 主源已删除（404），不可再用。
+      - name: Setup feeds (official + PassWall)
         working-directory: openwrt
         run: |
-          echo "src-git openclash https://github.com/vernesong/OpenClash" >> feeds.conf.default
+          echo "src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git" >> feeds.conf.default
+          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
       - name: Apply config (repo root .config)
         run: cp .config openwrt/.config
 
-      - name: Defconfig and download
+      # 把仓库根 files/ 目录烤进 rootfs（OpenWrt 用 $(TOPDIR)/files 自动包含）：
+      # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
+      #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
+      # files/etc/uci-defaults/99-rax3000m-custom 在首次启动预置 LAN IP=192.168.2.1
+      # 并把 apk 源切到清华镜像（25.12 默认 apk，源文件是
+      # /etc/apk/repositories.d/distfeeds.list，非 opkg 的 distfeeds.conf）。
+      # mkdir+cp 保证 openwrt/files 已存在时也能合并。
+      - name: Apply rootfs overlay files
+        run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
+
+      - name: Defconfig
+        working-directory: openwrt
+        run: make defconfig
+
+      # 防呆：defconfig 若静默丢弃设备符号（例如缺少 TARGET_MULTI_PROFILE=y），
+      # 构建会回退到 filogic 默认机型 openwrt_one——白白浪费 3.5 小时。
+      # 这里在 1 分钟内快速失败，避免再次产出「机型错误」的固件。
+      # 追加校验两项：
+      #   1) luci-app-passwall——PassWall 第三方 feed 地址 2026-11-29 刚换过
+      #      （原 xiaorouji 主源已删除），feed 失效时符号会被静默丢弃；
+      #   2) USE_APK——apk 模式下 base-files 才生成 /etc/apk/repositories.d/distfeeds.list，
+      #      换源脚本的 sed 目标依赖该文件存在。
+      - name: Verify target device
         working-directory: openwrt
         run: |
-          make defconfig
-          make download -j8
+          grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y' .config \
+            || { echo '::error::设备符号丢失：defconfig 未识别 RAX3000M（检查 TARGET_MULTI_PROFILE=y 与 DEVICE 行），已回退到默认机型 openwrt_one'; exit 1; }
+          echo 'OK: 设备符号 = cmcc_rax3000m'
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall=y' .config \
+            || { echo '::error::PassWall 符号丢失：第三方 feed 未生效（检查 Setup feeds 步的 passwall / passwall_packages 源地址与网络）'; exit 1; }
+          echo 'OK: luci-app-passwall 已选'
+          grep -q '^CONFIG_USE_APK=y' .config \
+            || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
+          echo 'OK: USE_APK=y（apk 包管理器）'
+
+      - name: Download sources
+        working-directory: openwrt
+        run: make download -j8
 
       - name: Compile
         working-directory: openwrt
