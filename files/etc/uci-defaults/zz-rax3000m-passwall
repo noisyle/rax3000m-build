@@ -1,0 +1,28 @@
+#!/bin/sh
+# PassWall 分流规则预置：geo 更新源换 jsdelivr CDN + 每天凌晨 4 点自动更新。
+#
+# 为什么单独放 zz- 开头的脚本（而不是并进 99-rax3000m-custom）：
+#   /etc/config/passwall 不在包文件里，首启时由 PassWall 自带的
+#   /etc/uci-defaults/luci-app-passwall 生成（其关键行：
+#     [ ! -s "/etc/config/passwall" ] && cp -f /usr/share/passwall/0_default_config /etc/config/passwall）
+#   而 uci-defaults 按文件名字典序执行：99- < luci-app-passwall < zz-。
+#   若在它之前写 passwall 配置，[ ! -s ] 判否，0_default_config（完整默认骨架，
+#   含 global/global_rules/nodes 等全部节）不会被拷贝，PassWall 首启配置残缺。
+# 本脚本运行时配置已存在且已由 PassWall 的 uci-defaults commit 过；
+# 与 99-rax3000m-custom 相同，uci commit 由 /etc/init.d/boot 的
+# uci_apply_defaults() 外层统一执行，此处不 commit。
+
+# PassWall 配置不存在（如未装/被清）则跳过
+uci -q get 'passwall.@global_rules[0]' >/dev/null 2>&1 || exit 0
+
+# geo 更新源：默认 github 直连在大陆不稳，换 jsdelivr CDN
+#（luci-app-passwall rule.lua 下拉框自带选项；.dat 附带 .sha256sum 校验）
+uci set 'passwall.@global_rules[0].geoip_url=https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/geoip.dat'
+uci set 'passwall.@global_rules[0].geosite_url=https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat'
+# 自动更新：update_week_mode 7=每天，update_time_mode 为当天时刻
+#（rule.lua：0~7 对应周日~周六 + 每天；循环模式 8 才用 update_interval_mode）
+uci set 'passwall.@global_rules[0].update_week_mode=7'
+uci set 'passwall.@global_rules[0].update_time_mode=4:00'
+logger -t zz-rax3000m-passwall "PassWall geo 更新源已预置（jsdelivr CDN + 每日 4:00）"
+
+exit 0

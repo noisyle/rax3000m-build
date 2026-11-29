@@ -2,6 +2,7 @@
 # 首次启动（firstboot）执行一次后自删。作用：
 #   1) LAN IP 预置为 192.168.2.1（OpenWrt 25.12 默认是 192.168.10.1，与现网不一致）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
+#   3) 时区预置 Asia/Shanghai；NTP 交给 chrony（停用 busybox sysntpd，避免双客户端抢时钟）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -27,6 +28,17 @@ if [ -f "$APK_SRC" ]; then
     logger -t 99-rax3000m-custom "apk 源已切到清华镜像: $APK_SRC"
 else
     logger -t 99-rax3000m-custom "警告: 未找到 $APK_SRC，保留默认包源"
+fi
+
+# 3) 时区 + NTP：NTP 交给 chrony（.config 已装 chrony/luci-app-chrony）。
+#    busybox sysntpd 与 chrony 双 NTP 客户端会抢时钟，停用前者；
+#    用 [ -x ] 防卫：脚本是被 boot 的子 shell source 的，裸命令失败会中断
+#    后续行且非 0 退出导致本文件不被删除（每次开机重试）。
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+if [ -x /etc/init.d/sysntpd ]; then
+    /etc/init.d/sysntpd disable
+    logger -t 99-rax3000m-custom "已停用 busybox sysntpd（NTP 交给 chrony）"
 fi
 
 exit 0

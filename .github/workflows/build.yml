@@ -50,9 +50,15 @@ jobs:
       # 把仓库根 files/ 目录烤进 rootfs（OpenWrt 用 $(TOPDIR)/files 自动包含）：
       # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
       #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
-      # files/etc/uci-defaults/99-rax3000m-custom 在首次启动预置 LAN IP=192.168.2.1
-      # 并把 apk 源切到清华镜像（25.12 默认 apk，源文件是
-      # /etc/apk/repositories.d/distfeeds.list，非 opkg 的 distfeeds.conf）。
+      # 预置内容（2026-11-29 增补后共三份）：
+      #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.2.1、
+      #     apk 源切清华（25.12 默认 apk，源文件是 /etc/apk/repositories.d/
+      #     distfeeds.list，非 opkg 的 distfeeds.conf）、时区、chrony 接管 NTP；
+      #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 更新源换
+      #     jsdelivr CDN + 每日自动更新（zz- 保证字典序在 PassWall 自带的
+      #     luci-app-passwall uci-defaults 之后，否则其默认配置骨架不会生成）；
+      #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + cake qdisc
+      #     （/etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
@@ -81,6 +87,14 @@ jobs:
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
           echo 'OK: USE_APK=y（apk 包管理器）'
+          # 2026-11-29 增补：内核类优化必须走 kmod 包（裸 CONFIG_TCP_CONG_BBR 等
+          # 裸符号不是 buildroot Kconfig 符号，会被 defconfig 静默丢弃）。
+          grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
+            || { echo '::error::kmod-tcp-bbr 丢失：BBR 必须用 kmod 包启用（裸内核符号会被 defconfig 丢弃），检查包名拼写'; exit 1; }
+          echo 'OK: kmod-tcp-bbr（BBR 内核模块）'
+          grep -q '^CONFIG_PACKAGE_v2ray-geoip=y' .config \
+            || { echo '::error::v2ray-geoip 丢失：geo 数据未烤入（luci-app-passwall 依赖不含它，须显式勾选；检查 passwall_packages / 官方 packages feed）'; exit 1; }
+          echo 'OK: v2ray-geoip（geo 数据）'
 
       - name: Download sources
         working-directory: openwrt
