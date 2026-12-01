@@ -53,6 +53,15 @@ jobs:
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
 
+      # K2P breed/OpBoot 公版布局（0x50000）DTS 覆盖：
+      # files/target/... 不属于 rootfs 覆盖层（$(TOPDIR)/files 只进 rootfs），
+      # 需直接覆盖源码树的 target DTS（内核分区表 firmware@0x50000、无 permanent_config），
+      # 使固件可用 OpBoot 默认布局直刷/升级，无需在 breed 更新页手动选 0xa0000。
+      # 覆盖文件说明见 files/target/linux/ramips/dts/mt7621_phicomm_k2p.dts 头部注释。
+      # ⚠️ 该布局固件与上游官方固件（firmware@0xa0000）不可互刷，跨布局须走 breed。
+      - name: Apply target DTS override (K2P breed default layout)
+        run: cp files/target/linux/ramips/dts/mt7621_phicomm_k2p.dts openwrt/target/linux/ramips/dts/mt7621_phicomm_k2p.dts
+
       - name: Defconfig
         working-directory: openwrt
         run: make defconfig
@@ -66,6 +75,9 @@ jobs:
           grep -q '^CONFIG_TARGET_DEVICE_ramips_mt7621_DEVICE_phicomm_k2p=y' .config \
             || { echo '::error::设备符号丢失：defconfig 未识别 K2P（检查 TARGET_MULTI_PROFILE=y 与 DEVICE 行），已回退到 mt7621 默认机型'; exit 1; }
           echo 'OK: 设备符号 = phicomm_k2p'
+          grep -q 'reg = <0x50000 0xfb0000>' target/linux/ramips/dts/mt7621_phicomm_k2p.dts \
+            || { echo '::error::DTS 覆盖未生效：K2P 公版布局（firmware@0x50000）丢失，将产出 0xa0000 布局固件——OpBoot 默认布局刷入会 panic 循环重启'; exit 1; }
+          echo 'OK: DTS = breed 公版布局（firmware@0x50000）'
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
           echo 'OK: USE_APK=y（apk 包管理器）'
