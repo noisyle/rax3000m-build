@@ -19,19 +19,35 @@ jobs:
       #   re2c、upx-ucl、xxd、zstd、multilib 等），末尾保留 libbz2-dev
       #   （openwrt 侧踩过的坑：部分源码 tar.bz2 解包需要，runner 未预装）。
       # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，不需要）。
+      #
+      # ⚠️ 故障史（2026-12-01 run #46669709443）：runner → security.ubuntu.com 偶发
+      #   Connection failed / 503，apt 反复重试 37 分钟后 E: Unable to fetch some
+      #   archives（exit 100）。加固两层：① Acquire::Retries 单包下载重试；
+      #   ② update / install 各整体重试 3 次（间隔 60s）。
+      # 虚包说明：gnutls-dev / mkisofs 为虚包（provider: libgnutls28-dev / genisoimage），
+      # apt 自动解析，noble (24.04) 全清单包名已逐一核实存在。
       - name: Install toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get -y install ack antlr3 asciidoc autoconf automake autopoint binutils \
-            bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler ecj \
-            fastjar flex gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged \
-            help2man intltool lib32gcc-s1 libc6-dev-i386 libbz2-dev libelf-dev libglib2.0-dev \
-            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
-            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs \
-            msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip \
-            python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons \
-            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto \
-            xxd zlib1g-dev zstd
+          echo 'Acquire::Retries "8";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          ok=0
+          for i in 1 2 3; do
+            sudo apt-get update && { ok=1; break; } || { echo "::warning::apt-get update failed (try $i/3)"; sleep 60; }
+          done
+          [ "$ok" = 1 ] || { echo '::error::apt-get update 三次失败，放弃'; exit 1; }
+          ok=0
+          for i in 1 2 3; do
+            sudo apt-get -y install ack antlr3 asciidoc autoconf automake autopoint binutils \
+              bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler ecj \
+              fastjar flex gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged \
+              help2man intltool lib32gcc-s1 libc6-dev-i386 libbz2-dev libelf-dev libglib2.0-dev \
+              libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+              libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs \
+              msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip \
+              python3-ply python3-docutils python3-pyelftools qemu-utils re2c rsync scons \
+              squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto \
+              xxd zlib1g-dev zstd && { ok=1; break; } || { echo "::warning::apt-get install failed (try $i/3)"; sleep 60; }
+          done
+          [ "$ok" = 1 ] || { echo '::error::apt-get install 三次失败，放弃'; exit 1; }
 
       # ImmortalWrt master 为滚动分支：锁定 commit 保证构建可复现。
       # sha=73bc086a62f951d96e5d7404f04c4d73e141cad2（2026-11-24，内核 6.18）。
