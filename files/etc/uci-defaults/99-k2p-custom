@@ -2,6 +2,8 @@
 # K2P A2 最小固件首启预置（分支 k2p-a2-minimal）。首次启动执行一次后自删。作用：
 #   1) 时区预置 Asia/Shanghai（OpenWrt 默认 UTC，大陆用户会显示错 8 小时）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
+#   3) 默认 LAN IP 改为 192.168.2.254（沿用本机历史管理地址）
+#   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -31,5 +33,22 @@ if [ -f "$APK_SRC" ]; then
 else
     logger -t 99-k2p-custom "警告: 未找到 $APK_SRC，保留默认包源"
 fi
+
+# 3) 默认 LAN IP -> 192.168.2.254
+#    config_generate 生成的是 192.168.1.1/24，此处直接覆盖 ipaddr/netmask；
+#    dhcp.lan 的动态池保持默认 start=100 limit=150（即 192.168.2.100-249），无需改。
+uci set network.lan.ipaddr='192.168.2.254'
+uci set network.lan.netmask='255.255.255.0'
+
+# 4) 默认开启无线
+#    时机：/etc/init.d/boot 先跑 config_generate（已生成 /etc/config/wireless，
+#    radio 段 disabled=1），后跑 uci_apply_defaults，故此处直接改即可。
+#    遍历所有 radio 段（K2P = MT7615 双频，通常 radio0=2.4G / radio1=5G），
+#    避免硬编码数量；iface（default_radioX）已由 config_generate 生成且 network=lan。
+#    ⚠️ 加密保持出厂默认 encryption none（开放网络），安全预置请按需在 LuCI 设置。
+for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\..*$/\1/p" | sort -u); do
+    uci set wireless.$_r.disabled='0'
+done
+logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启"
 
 exit 0
