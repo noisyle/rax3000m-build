@@ -55,4 +55,14 @@ for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\..*$/\1/
 done
 logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启"
 
+# 5) dropbear 取消接口地址绑定（2026-12-02 实机踩坑修正）
+#    immortalwrt master 的 config_generate 给 dropbear 生成 DirectInterface='lan'，
+#    init 脚本随之把 dropbear 绑定到 lan 的「当前地址」。时序竞争：
+#    dropbear@19 启动时 network@20 尚未运行，lan 仍是 config_generate 的默认
+#    192.168.1.1；本脚本 #3 把 LAN 改为 192.168.2.254 后，dropbear 仍监听旧地址
+#    → 22 端口不通（实机复现，rc list 却显示 running）。删除该选项回到默认
+#    全接口监听（0.0.0.0），与 LAN IP 无关，彻底规避时序问题。
+uci -q delete dropbear.main.DirectInterface
+uci -q delete dropbear.main._direct
+
 exit 0
