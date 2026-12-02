@@ -102,6 +102,11 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-tun=y' .config \
             || { echo '::error::kmod-tun 丢失：TUN/TAP 设备不可用（mihomo TUN 模式备选）'; exit 1; }
           echo 'OK: kmod-tun=y（TUN/TAP 设备）'
+          if grep -q '^CONFIG_PACKAGE_kmod-crypto-hw-eip93=y' .config; then
+            echo '::error::kmod-crypto-hw-eip93 仍在：精简 A 组（target DEFAULT 注入项）未生效'
+            exit 1
+          fi
+          echo 'OK: eip93 已精简（target DEFAULT 覆盖生效）'
 
       - name: Download sources
         working-directory: openwrt
