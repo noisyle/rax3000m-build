@@ -1,9 +1,11 @@
 #!/bin/sh
 # K2P A2 最小固件首启预置（分支 k2p-a2-immortalwrt）。首次启动执行一次后自删。作用：
 #   1) 时区预置 Asia/Shanghai（OpenWrt 默认 UTC，大陆用户会显示错 8 小时）
-#   2) 包源：保留官方 snapshots 源，仅移除不存在的 video feed（2026-12-02 实机验证）
+#   2) 包源切 PKU 镜像（备选 SJTU；官方 snapshots 大陆亦可直连，实测数据见正文）
 #   3) 默认 LAN IP 改为 192.168.2.254（沿用本机历史管理地址）
 #   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频）
+#   5) dropbear 取消接口地址绑定（避免 LAN IP 预置的启动时序竞争）
+#   6) NTP 上游切国内（阿里 x3 + 腾讯，实测 RTT 23–40ms）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -22,18 +24,24 @@
 uci set system.@system[0].timezone='CST-8'
 uci set system.@system[0].zonename='Asia/Shanghai'
 
-# 2) 包源策略（2026-12-02 实机修正，此前版本换清华源是错误做法）：
+# 2) 包源策略（2026-12-02 实测修正：切 PKU 镜像）
 #    - ❌ 清华 TUNA **没有 immortalwrt 镜像**（mirrors.tuna.tsinghua.edu.cn/immortalwrt/
-#      全路径 404），换成清华源后 apk update 全部失败（wget exit 8）。
-#    - ✅ 官方 snapshots 源大陆可达：实测 apk update 18.7s，9660 包可用（6/7 源）。
+#      全路径 404，2026-12-01 换清华导致 apk update 全挂——已回退）。
+#    - ❌ 假阳性排除：华为云/兰大返回的是前端 HTML 页（非镜像数据）；
+#      中科大/南大/北外全路径 403 或重定向循环（反爬，未验证出可用路径）。
+#    - ✅ PKU 北京大学：snapshots 6/6 源与官方逐字节一致（Last-Modified 也一致，
+#      同步新鲜）；路由器实测下载 16KB 索引 0.53s（官方 1.81s，3.4 倍）；
+#      apk update 全绿 9660 包 / 5.9s（官方 18.7s）。备选：SJTU 上海交大
+#      （同样 6/6 一致，1.94s）——PKU 不可用时把域名换 mirror.sjtu.edu.cn 即可。
 #    - 上游 FeedSourcesAppendAPK 会为 video feed 生成源行，但 immortalwrt snapshots
-#      根本没有 video feed（官方 404），导致每次 update 多一条 ERROR——删除该行。
+#      根本没有 video feed（官方 404），每次 update 多一条 ERROR——删除该行。
 #    - master 快照源语义：非内核包（luci/应用）可装；kmod 因 vermagic 与本固件
 #      不符不可装，属预期。release 线固件（如 immortalwrt-24.10.x）为固定源无此问题。
 APK_SRC=/etc/apk/repositories.d/distfeeds.list
 if [ -f "$APK_SRC" ]; then
+    sed -i 's#https://downloads.immortalwrt.org/#https://mirrors.pku.edu.cn/immortalwrt/#g' "$APK_SRC"
     sed -i '\#packages/mipsel_24kc/video/packages.adb#d' "$APK_SRC"
-    logger -t 99-k2p-custom "apk 源保留官方 snapshots（已移除不存在的 video feed）"
+    logger -t 99-k2p-custom "apk 源已切 PKU 镜像（备选 SJTU），并移除不存在的 video feed"
 else
     logger -t 99-k2p-custom "警告: 未找到 $APK_SRC，保留默认包源"
 fi
@@ -64,5 +72,21 @@ logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启"
 #    全接口监听（0.0.0.0），与 LAN IP 无关，彻底规避时序问题。
 uci -q delete dropbear.main.DirectInterface
 uci -q delete dropbear.main._direct
+
+# 6) NTP 上游切国内（2026-12-02 实测）：
+#    - immortalwrt master 默认上游为境外（time.apple.com / time1.google.com /
+#      time.cloudflare.com / pool.ntp.org），实测 RTT 545–619ms，且 pool 轮转无保证。
+#    - 候选实测（UDP 123 只读查询）：ntp.aliyun.com / ntp1 / ntp2 = 23–26ms
+#      stratum2；time1.cloud.tencent.com = 40ms stratum2 —— 全部可用。
+#    - 排除（实测 UDP 无响应）：ntp.ntsc.ac.cn（国家授时中心）、
+#      ntp.tuna.tsinghua.edu.cn、time.ustc.edu.cn（高校源常见公网限制）；
+#      cn.pool.ntp.org 250ms 但池轮转不保证国内节点，不采用。
+#    - busybox sysntpd 最多取 4 个 server；uci-defaults 内 add_list 后不 commit
+#      （与既有约定一致，外层统一 commit）。
+uci -q delete system.ntp.server
+for _n in ntp.aliyun.com ntp1.aliyun.com ntp2.aliyun.com time1.cloud.tencent.com; do
+    uci add_list system.ntp.server="$_n"
+done
+logger -t 99-k2p-custom "NTP 上游已切国内（阿里 x3 + 腾讯）"
 
 exit 0
