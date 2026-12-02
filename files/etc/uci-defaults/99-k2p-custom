@@ -1,9 +1,10 @@
 #!/bin/sh
-# K2P A2 最小固件首启预置（分支 k2p-a2-minimal）。首次启动执行一次后自删。作用：
+# K2P A2 固件首启预置（分支 k2p-a2-minimal）。首次启动执行一次后自删。作用：
 #   1) 时区预置 Asia/Shanghai（OpenWrt 默认 UTC，大陆用户会显示错 8 小时）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
 #   3) 默认 LAN IP 改为 192.168.2.254（沿用本机历史管理地址）
 #   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频）
+#   5) NTP 上游切国内（阿里 x3 + 腾讯，2026-12-02 实测 RTT 23–40ms）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -16,7 +17,7 @@
 #     （package/base-files/Makefile: FeedSourcesAppendAPK -> 该路径）。
 #     同目录的 customfeeds.list 是空模板（供自定义 feed），不改。
 #
-# 注意：本最小固件未装 chrony，不触碰 busybox sysntpd（NTP 保持系统默认）。
+# 注意：本固件未装 chrony，NTP 走 busybox sysntpd（见第 5 段预置国内上游）。
 
 # 1) 时区
 uci set system.@system[0].timezone='CST-8'
@@ -50,5 +51,20 @@ for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\..*$/\1/
     uci set wireless.$_r.disabled='0'
 done
 logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启"
+
+# 5) NTP 上游切国内（2026-12-02 UDP 123 只读实测，数据与基座无关）
+#    - 25.12 默认上游为境外 pool（config_generate 生成 0~3.openwrt.pool.ntp.org），
+#      实测 RTT 250–619ms 且池轮转不保证国内节点。
+#    - 采用：ntp.aliyun.com / ntp1 / ntp2（23–26ms，stratum 2）+
+#      time1.cloud.tencent.com（40ms，stratum 2）；实机时钟与阿里权威时间同秒对齐。
+#    - 排除（本网络实测 UDP 无响应）：ntp.ntsc.ac.cn（国家授时中心）、
+#      ntp.tuna.tsinghua.edu.cn、time.ustc.edu.cn（高校源常见公网限制）。
+#    - busybox sysntpd 最多取 4 个 server；uci-defaults 内 add_list 后不 commit
+#      （机制见文件头，外层统一 commit）。
+uci -q delete system.ntp.server
+for _n in ntp.aliyun.com ntp1.aliyun.com ntp2.aliyun.com time1.cloud.tencent.com; do
+    uci add_list system.ntp.server="$_n"
+done
+logger -t 99-k2p-custom "NTP 上游已切国内（阿里 x3 + 腾讯）"
 
 exit 0

@@ -20,19 +20,34 @@ jobs:
       # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，25.12 不需要）。
       # bzip2 + libbz2-dev：官方清单里的 bzip2（+ 部分源码的 tar.bz2 解包），
       #   ubuntu runner 未预装，缺了会在下载阶段报错。
+      #
+      # ⚠️ 故障史（2026-12-01 immortalwrt 构建 run #46669709443，问题与基座无关）：
+      #   runner → security.ubuntu.com 偶发 Connection failed / 503，apt 反复重试
+      #   37 分钟后 E: Unable to fetch some archives（exit 100）。加固两层：
+      #   ① Acquire::Retries 单包下载重试；② update / install 各整体重试 3 次（间隔 60s）。
       - name: Install toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get -y install build-essential clang flex bison g++ gawk \
-            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
-            python3-setuptools rsync subversion swig unzip zlib1g-dev file wget \
-            bzip2 libbz2-dev
+          echo 'Acquire::Retries "8";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          ok=0
+          for i in 1 2 3; do
+            sudo apt-get update && { ok=1; break; } || { echo "::warning::apt-get update failed (try $i/3)"; sleep 60; }
+          done
+          [ "$ok" = 1 ] || { echo '::error::apt-get update 三次失败，放弃'; exit 1; }
+          ok=0
+          for i in 1 2 3; do
+            sudo apt-get -y install build-essential clang flex bison g++ gawk \
+              gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+              python3-setuptools rsync subversion swig unzip zlib1g-dev file wget \
+              bzip2 libbz2-dev && { ok=1; break; } || { echo "::warning::apt-get install failed (try $i/3)"; sleep 60; }
+          done
+          [ "$ok" = 1 ] || { echo '::error::apt-get install 三次失败，放弃'; exit 1; }
 
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # 最小构建：仅官方 feed（无 PassWall / OpenClash 等第三方源）。
-      # 后续需科学上网等插件时再按 custom-firmware-research.md A2 追加第三方 feed。
+      # 仅官方 feed（无 PassWall / OpenClash 等第三方源）；用户级软件三组
+      #（.config 内勾选）全部来自官方 feed。
+      # 需科学上网等插件时再按 custom-firmware-research.md A2 追加第三方 feed。
       - name: Setup feeds (official)
         working-directory: openwrt
         run: |
@@ -45,10 +60,10 @@ jobs:
       # 把仓库根 files/ 目录烤进 rootfs（OpenWrt 用 $(TOPDIR)/files 自动包含）：
       # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
       #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
-      # 预置内容（K2P 最小分支）：
-      #   files/etc/uci-defaults/99-k2p-custom —— 时区 Asia/Shanghai、
-      #     apk 源切清华镜像（25.12 默认 apk，源文件是 /etc/apk/repositories.d/
-      #     distfeeds.list，非 opkg 的 distfeeds.conf）。
+      # 预置内容（K2P openwrt 分支，files/etc/uci-defaults/99-k2p-custom）：
+      #   时区 Asia/Shanghai、apk 源切清华镜像（25.12 默认 apk，源文件是
+      #   /etc/apk/repositories.d/distfeeds.list，非 opkg 的 distfeeds.conf）、
+      #   LAN IP 192.168.2.254、默认开启无线、NTP 上游切国内（阿里 x3 + 腾讯）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
