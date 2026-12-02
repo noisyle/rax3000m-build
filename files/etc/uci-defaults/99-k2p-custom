@@ -42,15 +42,18 @@ uci set network.lan.ipaddr='192.168.2.254'
 uci set network.lan.netmask='255.255.255.0'
 
 # 4) 默认开启无线
-#    时机：/etc/init.d/boot 先跑 config_generate（已生成 /etc/config/wireless，
-#    radio 段 disabled=1），后跑 uci_apply_defaults，故此处直接改即可。
-#    遍历所有 radio 段（K2P = MT7615 双频，通常 radio0=2.4G / radio1=5G），
-#    避免硬编码数量；iface（default_radioX）已由 config_generate 生成且 network=lan。
+#    时机：/etc/init.d/boot 先跑 config_generate（已生成 /etc/config/wireless），
+#    后跑 uci_apply_defaults，故此处直接改即可。
+#    ⚠️ 必须同时启用两层（2026-12-02 实机验证的盲区修复）：
+#    - radio 段（radio0/1）：射频层开关；25.12 config_generate 出厂 disabled=1
+#    - iface 段（default_radio0/1）：SSID 层开关；出厂同样 disabled=1——
+#      只开 radio 不广播 SSID（run #7 刷入实测：radio=0 但 SSID 未上线）。
+#    因此遍历所有带 disabled 选项的 wireless 段统一置 0（不硬编码段名/数量）。
 #    ⚠️ 加密保持出厂默认 encryption none（开放网络），安全预置请按需在 LuCI 设置。
-for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\..*$/\1/p" | sort -u); do
-    uci set wireless.$_r.disabled='0'
+for _s in $(uci -q show wireless | sed -n "s/^wireless\.\([A-Za-z0-9_]*\)\.disabled=.*/\1/p" | sort -u); do
+    uci set wireless.$_s.disabled='0'
 done
-logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启"
+logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启（radio+SSID）"
 
 # 5) NTP 上游切国内（2026-12-02 UDP 123 只读实测，数据与基座无关）
 #    - 25.12 默认上游为境外 pool（config_generate 生成 0~3.openwrt.pool.ntp.org），
