@@ -96,6 +96,12 @@ jobs:
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
           echo 'OK: USE_APK=y（apk 包管理器）'
+          grep -q '^CONFIG_PACKAGE_kmod-nft-tproxy=y' .config \
+            || { echo '::error::kmod-nft-tproxy 丢失：透明代理 TPROXY 模式不可用（ShellCrash/mihomo 前置）'; exit 1; }
+          echo 'OK: kmod-nft-tproxy=y（透明代理内核支持）'
+          grep -q '^CONFIG_PACKAGE_kmod-tun=y' .config \
+            || { echo '::error::kmod-tun 丢失：TUN/TAP 设备不可用（mihomo TUN 模式备选）'; exit 1; }
+          echo 'OK: kmod-tun=y（TUN/TAP 设备）'
 
       - name: Download sources
         working-directory: openwrt
