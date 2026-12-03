@@ -1,30 +1,41 @@
-# K2P A2 分支经验文档（脱敏版）
+# RAX3000M 固件编译经验文档（脱敏版）
 
-> 本目录沉淀 Phicomm K2P A2（MT7621A / 128MB RAM / 16MB NOR）固件维护过程中的
-> 经验、记录与成果，服务于本仓库 `k2p-a2-minimal` 分支的可持续维护。
-> 全部结论均有实测或源码级证据，出处注明于各文档内。
+> 本目录沉淀 CMCC RAX3000M NAND 固件在本仓库 `main` 分支的编译、预置、刷机与排障经验。
+> 基座为官方 OpenWrt **v25.12.6**（target `mediatek/filogic`，设备 `cmcc_rax3000m`，apk 包管理），
+> 与 `k2p-a2-minimal` 分支的 16MB NOR / mipsle 路线不同。结论均可在仓库文件、workflow 或构建记录中追溯。
 
 ## 文档索引
 
 | 文档 | 内容 | 适用场景 |
 |---|---|---|
-| [k2p-a2-flash-and-layout.md](k2p-a2-flash-and-layout.md) | **分区布局两制式与刷机**：0x50000/0xa0000 互斥铁律、OpBoot 辨识与布局选择、panic 循环抢救记录、恢复手段清单、刷机纪律 | 刷机 / 救砖 / 换布局 |
-| [k2p-a2-firmware-slimming.md](k2p-a2-firmware-slimming.md) | **固件精简**：空间账、可删/不可删项核查方法、24.10 底座评估、kmod 增补、run #8 执行结果、eip93 `=m` kconfig 机制 | 减包 / 换底座 / 加内核模块 |
-| [k2p-a2-shellcrash-mihomo.md](k2p-a2-shellcrash-mihomo.md) | **小内存设备科学上网**：ShellCrash + mihomo 选型与版本锁定、实机测试结论、连通性测试方法论、透明代理前置条件 | 透明代理 / 内存预算 / 节点排障 |
-| [k2p-a2-build-notes.md](k2p-a2-build-notes.md) | **构建工程化与远程运维**：workflow 防呆清单、DTS 覆盖与 rootfs overlay 双通道、预置脚本时序经验、SSH/PowerShell 踩坑、产物验证方法论 | 改构建 / 写预置 / 远程排障 |
+| [rax3000m-build-notes.md](rax3000m-build-notes.md) | **构建流水线与防呆**：workflow 步骤、apt 加固、feeds、defconfig 五项校验、rootfs overlay、产物与溯源 | 改构建 / 查 CI 失败 / 理解 defconfig |
+| [rax3000m-package-selection.md](rax3000m-package-selection.md) | **包选择解读**：PassWall/xray、apk、geo、chrony、BBR/cake、LuCI 中文化、为什么不做 K2P 式精简 | 增删包 / 换 feed / 审计 .config |
+| [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：产物识别、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
+| [rax3000m-proxy-integration.md](rax3000m-proxy-integration.md) | **PassWall 代理集成**：feed 与包、geo 预置、VLESS+TLS+Vision 参数约定、验证方法 | 配节点 / 排障 / 切换订阅 |
+
+## 基线速览
+
+| 项 | 值 |
+|---|---|
+| 分支 | `main` |
+| 目标 | `mediatek/filogic`，设备 `cmcc_rax3000m` |
+| 底座 | OpenWrt `v25.12.6`（`git clone --depth 1 -b v25.12.6`） |
+| 包管理 | apk：`CONFIG_USE_APK=y` + `CONFIG_PACKAGE_apk-mbedtls=y` |
+| 关键 profile | `CONFIG_TARGET_MULTI_PROFILE=y`、`CONFIG_TARGET_PER_DEVICE_ROOTFS=y` |
+| 第三方 feed | `passwall` + `passwall_packages`（追加到 `feeds.conf.default` 末尾） |
+| 首启 LAN | `192.168.2.1` |
+| CI 产物 | artifact 名 `rax3000m-nand`，保留 90 天 |
+| 编译超时 | 330 分钟（约 3.5 小时量级） |
 
 ## 脱敏说明
 
-本文档面向仓库公开保留，以下信息已做脱敏或泛化处理：
-
 | 类别 | 处理方式 |
 |---|---|
-| 代理订阅地址、节点域名、节点凭据（UUID/密码/用户 ID） | 以 `<订阅地址>`、`<节点域名>`、匿名标签（ss-A / vless-B1… / vmess-C1…）指代 |
-| 代理服务器 IP、节点出口公网 IP、个人宽带公网 IP | 以归属描述指代（如"美国出口"、"国内宽带出口"） |
+| 订阅地址、节点域名、节点凭据（UUID / 密码 / 用户 ID） | 以 `<订阅地址>`、`<节点域名>` 或匿名标签指代 |
+| 节点服务器 IP、节点出口公网 IP、个人宽带公网 IP | 以归属描述指代 |
 | 设备 MAC 地址 | 以 `MAC-LAN` / `MAC-WAN` 指代 |
-| factory 分区（无线校准数据）校验值 | 仅保留前缀（`ca2d2f96…`） |
+| factory 分区（无线校准数据）校验值 | 仅保留前缀 |
 | RFC1918 局域网地址（192.168.x.x） | **保留**——非身份信息，且为复现网络形态所必需 |
 | 自构建固件 SHA256 / Actions run 编号 | **保留**——公开构建产物的核对值与溯源索引 |
 
-完整未脱敏档案（含设备备份校验和、刷机实录全文、固件归档）在本地维护，
-不随仓库分发；两边的结论保持一致。
+完整未脱敏档案（含设备备份校验和、刷机实录全文、固件归档）在本地维护，不随仓库分发；两边结论保持一致。
