@@ -3,6 +3,8 @@
 #   1) LAN IP 预置为 192.168.2.1（OpenWrt 25.12 默认是 192.168.10.1，与现网不一致）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
 #   3) 时区预置 Asia/Shanghai；NTP 交给 chrony（停用 busybox sysntpd，避免双客户端抢时钟）
+#   4) 默认开启无线（config_generate 出厂 radio 与 SSID 两层 disabled=1）
+#   5) dropbear 取消接口地址绑定（规避改 LAN IP 与 dropbear 启动的时序竞争）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -40,5 +42,26 @@ if [ -x /etc/init.d/sysntpd ]; then
     /etc/init.d/sysntpd disable
     logger -t 99-rax3000m-custom "已停用 busybox sysntpd（NTP 交给 chrony）"
 fi
+
+# 4) 默认开启无线（2026-12-02 两分支同源盲区修复，通用）
+#    时机：/etc/init.d/boot 先跑 config_generate（生成 /etc/config/wireless），
+#    后跑 uci_apply_defaults，故此处直接改即可。
+#    ⚠️ 必须同时启用两层：radio 段（射频层）与 iface 段（default_radioX，SSID 层）
+#    出厂同为 disabled=1——只开 radio 会出现"射频开而 SSID 不广播"的空架。
+#    遍历所有带 disabled 选项的 wireless 段统一置 0，不硬编码段名/数量（机型无关）。
+#    ⚠️ 加密保持出厂默认 encryption none（开放网络），安全预置请按需在 LuCI 设置。
+for _s in $(uci -q show wireless | sed -n "s/^wireless\.\([A-Za-z0-9_]*\)\.disabled=.*/\1/p" | sort -u); do
+    uci set wireless.$_s.disabled='0'
+done
+logger -t 99-rax3000m-custom "无线已默认开启（radio+SSID）"
+
+# 5) dropbear 取消接口地址绑定（2026-12-02 实机踩坑修正，通用）
+#    config_generate 可能给 dropbear 生成 DirectInterface='lan'，init 脚本随之
+#    绑定到 lan 的「当前地址」。时序竞争：dropbear@19 启动时 network@20 尚未运行，
+#    lan 仍是默认 192.168.1.1；本脚本 #1 把 LAN 改为 192.168.2.1 后 dropbear 仍
+#    监听旧地址 → 22 端口不通（rc list 却显示 running）。删除该选项回到默认
+#    全接口监听（0.0.0.0），与 LAN IP 取值解耦，彻底规避时序问题。
+uci -q delete dropbear.main.DirectInterface
+uci -q delete dropbear.main._direct
 
 exit 0

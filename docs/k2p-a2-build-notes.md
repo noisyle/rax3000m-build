@@ -1,0 +1,120 @@
+# K2P A2 构建工程化与远程运维经验
+
+> 汇集 build 仓库 workflow 设计、OpenWrt 构建机制细节、预置脚本经验、以及
+> "从工作电脑远程运维 OpenWrt 设备"的踩坑记录。基座：OpenWrt 25.12.6（apk 包管理），
+> GitHub Actions `ubuntu-24.04` runner，单 job 构建 ~2 小时。
+
+## 一、workflow 结构（本仓库 build.yml）
+
+```
+Checkout → Install toolchain → Clone OpenWrt v25.12.6 → Setup feeds (official)
+→ Apply config（仓库根 .config → openwrt/.config）
+→ Apply rootfs overlay files（files/ → openwrt/files/）
+→ Apply target DTS override（DTS 直接覆盖源码树）
+→ Defconfig → Verify target device（六项防呆）
+→ Download sources → Compile（-j$(nproc) 失败回退 -j1 V=s）
+→ Show firmware output → Upload artifact
+```
+
+### 防呆清单（Verify target device 步骤，1 分钟内快速失败）
+
+`make defconfig` 会**静默丢弃**不满足条件的符号（如缺 `TARGET_MULTI_PROFILE=y`
+时设备符号被丢、回退默认机型），白费数小时构建。六项 grep 防呆：
+
+| # | 校验 | 防的是什么 |
+|---|---|---|
+| 1 | 设备符号 `CONFIG_TARGET_DEVICE_..._phicomm_k2p=y` | defconfig 丢弃设备 → 产出默认机型固件 |
+| 2 | DTS 含 `reg = <0x50000 0xfb0000>` | DTS 覆盖失败 → 产出 0xa0000 布局固件 → 刷入 panic 循环 |
+| 3 | `CONFIG_USE_APK=y` | apk 源列表不生成 → 预置换源脚本失效 |
+| 4 | `kmod-nft-tproxy=y` | 透明代理 TPROXY 模式缺内核模块 |
+| 5 | `kmod-tun=y` | TUN/TAP 设备缺失 |
+| 6 | `kmod-crypto-hw-eip93` **不得为 y** | 精简项被 target DEFAULT 回填（注意：只拦 y 不拦 m，见 §四） |
+
+### runner 网络加固（故障史驱动）
+
+`apt-get` 在 runner 上偶发 `Connection failed / 503`，反复重试 37 分钟后仍失败。
+加固两层：`Acquire::Retries "8"` + update/install 各整体重试 3 次（间隔 60s）。
+依赖清单以官方 README 为准，注意 **不含 python3-distutils**（Python 3.12/Ubuntu 24.04
+已移除）；`bzip2 + libbz2-dev` 是 runner 未预装但源码解包需要的。
+
+## 二、files/ 双通道：rootfs overlay ≠ 源码树覆盖
+
+| 需求 | 正确通道 | 机制 |
+|---|---|---|
+| 烤进 rootfs 的文件（uci-defaults、配置等） | 仓库 `files/` → openwrt `files/` | `include/image.mk` 的 `prepare_rootfs(...$(TOPDIR)/files)` 自动包含 |
+| 修改构建产物本身（target DTS 等） | **直接 cp 覆盖源码树对应文件** | `files/target/...` 不属于 rootfs 层，放那里不生效 |
+
+DTS 覆盖实例：`files/target/linux/ramips/dts/mt7621_phicomm_k2p.dts` →
+`openwrt/target/linux/ramips/dts/` 同名覆盖（分区表 0x50000 公版布局），
+workflow 独立步骤 + 防呆校验（详见 flash-and-layout 文档）。
+
+## 三、预置脚本（uci-defaults）经验
+
+- **执行时序按文件名字典序**：依赖其他预置先落地的配置要用靠后的前缀
+  （如 `zz-`）——曾被 PassWall 预置踩过（`[ ! -s /etc/config/passwall ]` 判否，
+  骨架文件未被拷贝）。
+- **apk 源文件路径变了**：25.12 是 `/etc/apk/repositories.d/distfeeds.list`
+  （不是 opkg 时代的 `/etc/opkg/distfeeds.conf`）；换源脚本必须 sed 这个路径，
+  且预置里最好校验 `USE_APK` 确实生效。
+- **无线启用要动两层**：`radio[0-9]*` 段（射频）与 `default_radioX` 段（SSID/iface）
+  出厂同为 `disabled=1`——只遍历 radio 段会出现"射频开而 SSID 不广播"的空架
+  （两分支同源缺陷，实机踩过）。正确做法：遍历所有含 `disabled` 选项的 wireless
+  段统一置 0。
+- **dropbear 绑定与 LAN IP 预置存在启动时序竞争**：dropbear 绑定接口过早、
+  LAN IP 尚未生效 → 22 端口不通。修复方向：控制 dropbear 配置生成时序
+  （immortalwrt 分支实证修复）。
+- **脚本质检**：预置脚本是 ash 脚本，改动后 `sh -n` 语法检查 + 实机 dry-run；
+  CRLF 是头号杀手（见 §五）。
+
+## 四、kconfig 与包选择机制备忘
+
+- **target DEFAULT_PACKAGES 注入项**：显式 not set 经 defconfig 会回填 `=m`
+  （构建不安装，镜像干净）——CI 防呆拦 `=y` 即可，拦 `=m` 会永远失败；
+  想彻底不构建需 patch target 定义（不值得）。详见 slimming 文档 §六。
+- **kmod 的 DEPENDS 自动带入**：`kmod-nft-tproxy` 依赖 nft-core + nf-tproxy +
+  nf-conntrack，勾一个带一串，manifest diff 时别惊讶。
+- **kmod 包定义位置速查**（v25.12.6 `package/kernel/linux/modules/`）：
+  netfilter.mk（tproxy 系）、netsupport.mk（tun）、netdevices.mk / other.mk 等按设备类分文件——
+  找包定义先 grep `define KernelPackage/<name>`。
+- **虚拟包替换**：`ip-full` 与 `ip-tiny` 共享虚拟包 `ip`，显式勾 ip-tiny 即完成替换，
+  ddns-scripts 等依赖方不受影响。
+- **裸内核符号会被 defconfig 静默丢弃**：要 BBR 必须 `kmod-tcp-bbr` 包 +
+  sysctl.d，直接写 `CONFIG_TCP_CONG_BBR=y` 无效（netsupport.mk 是通用内核模块表，
+  平台无关）。
+
+## 五、远程运维踩坑（Windows 工作机 ↔ OpenWrt 设备）
+
+1. **PowerShell 管道给 ssh 会注入 CRLF**：`"..." | ssh host ash` 里每行带 `\r`，
+   远端 ash 把 `\r` 当参数一部分 → 诡异报错。**正确姿势：脚本写成 LF 文件，
+   `Get-Content -Raw | ssh host ash`**（写文件工具默认 LF；勿用 PowerShell
+   内联多行字符串直接管道）。
+2. **PowerShell 的 `curl` 是 Invoke-WebRequest 别名**：`-x`、`-w` 等 curl 参数
+   直接报错。显式用 **`curl.exe`**。
+3. **busybox 工具集与 GNU 不同**：无 `pkill`（用 `kill $(pidof <name>)`）；
+   `nc` 可能缺失或参数不同（TCP 探测改用应用层请求，见 shellcrash 文档 §五）；
+   `nslookup` 输出格式解析要容错。
+4. **SSH stdin 管道跑远端脚本**是远程运维主力：本地写脚本文件 → 管道进
+   `ssh -T root@<ip> ash`，stderr 用 `2>&1` 合流；注意 PowerShell 会把
+   stderr 输出标红成异常（NativeCommandError），看内容别看颜色。
+5. **改网前先留后路**：设备改网段/改形态前，先在当前防火墙区放行 SSH/LuCI
+   （规则持久化到 `/etc/config/firewall`），否则改完网失联。
+6. **实测类操作善始善终**：测试进程（后台内核、临时配置）测完即清理；
+   内核驻留 /tmp 的服务重启即失（属设计）， 远程拉起命令要有备忘。
+
+## 六、产物验证与归档原则
+
+- **三方核对**：CI 防呆全绿 → manifest diff 与预期清单逐包比对 → sha256sums ↔
+  下载文件 ↔ 档案记录值三方一致。
+- **体积异常要查**：比预期小也可能是丢了不该丢的（如 TLS 库链断裂），
+  manifest diff 是唯一权威。
+- **归档原则**：构建产物是中间产物，GitHub Actions 保留 90 天可随时重下；
+  本地只留 **可刷镜像 + manifest + sha256sums + config.buildinfo**（不留 packages/
+  目录），并记录 SHA256 供核对。已完成历史使命的归档按原则清理。
+- **90 天保留期**：超过后 Actions 产物自动删除，届时只能重跑构建——
+  现役固件的 SHA256 记录 + 分支 commit 号是唯一溯源链，必须维护好。
+
+## 七、CI 触发方式
+
+`workflow_dispatch` 手动触发（Actions 页 → Run workflow，或 API dispatch）；
+schedule cron 备注在 yml 内未启用（60 天无活动会自动停用，启用前注意）。
+构建耗时 ~2 小时（330 分钟超时上限留余量）。
