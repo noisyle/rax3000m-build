@@ -177,5 +177,11 @@ dnsmasq 53 → :1053 劫持，fake-ip `198.18.0.0/15`；双订阅走 `proxy-prov
    zram 58 MB 兜底（实测已吸收 3.4 MB）——维持"小客户端 + 精简规则"纪律。
 8. **透明拦截行为**：真实 IP 目标仅拦 common ports（22/80/443/8080/8443，可配）；
    域名类流量经 fake-ip 全量拦截——客户端 DNS 必须指向本机（LAN DHCP 下发即如此）。
-9. 重启持久化（procd 自启 → bfstart → custcorelink 重下 → afstart 铺规则/劫持 DNS）
-   已单步验证；整机重启复测在设备档案待办。
+9. **安装器不注册开机自启（2026-12-03 整机重启实测发现，关键坑）**：ShellCrash 只装
+   init 脚本不 `enable`——重启后服务不拉起（/etc/rc.d 无符号链接、logread 零记录），
+   内核不下载、规则/DNS 全缺。**安装后必须 `/etc/init.d/shellcrash enable`**。注册后
+   自启链 = procd → bfstart → custcorelink 重下内核（~10-30 s）→ afstart 铺 tproxy
+   规则 + DNS 劫持，开机后约 1-2 分钟全链就绪。
+10. **节点组选择不跨重启**：源配置 `profile.store-selected` 会被 ShellCrash 改写器
+   丢弃，cache.db 落盘行为存疑——重启后 PROXY 组回落默认节点（oc1）。重启后经
+   API/面板一条 put 切回 oc2 即可；或将 PROXY 组改 url-test 自选最快节点。
