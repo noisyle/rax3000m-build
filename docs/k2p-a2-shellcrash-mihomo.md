@@ -94,8 +94,8 @@ RAM 总账（v1.18.10 + ShellCrash）：系统 ~42–46 MB + 内核 tmpfs ~29 MB
 |---|---|
 | `kmod-nft-tproxy` 进固件 | ✅ run #8 已构建（依赖 nf-tproxy/nft-core/nf-conntrack 自动带入） |
 | `kmod-tun` 进固件（TUN 模式备选） | ✅ run #8 已构建 |
-| 设备为主路由形态（lan→wan NAT 转发，客户端网关指向本机） | ⏳ 待网络改造（旁路 AP 形态下客户端流量二层桥过，不经过本机三层，透明代理无从谈起） |
-| ShellCrash 切透明模式（TPROXY/Fake-IP 接管 br-lan） | ⏳ kmod 就绪后配置 |
+| 设备为主路由形态（lan→wan NAT 转发，客户端网关指向本机） | ✅ 2026-12-03 实机完成（WAN dhcp 上联主网段，LAN 192.168.1.0/24 + DHCP；见 §九） |
+| ShellCrash 切透明模式（TPROXY/Fake-IP 接管 br-lan） | ✅ 2026-12-03 实测打通（`redir_mod=Tproxy` + `dns_mod=fake-ip`，出口 IP 金标准通过；见 §九） |
 | 防火墙放行管理通道（改网前后都要保住 SSH/LuCI） | ✅ WAN 区放行规则已验证可行 |
 
 ⚠️ 旁路 AP 形态下：客户端（手机等）流量经无线→桥→主路由直出，**完全不经过本机
@@ -135,3 +135,47 @@ RAM 总账（v1.18.10 + ShellCrash）：系统 ~42–46 MB + 内核 tmpfs ~29 MB
 - **第三方转发入口只作备用**：订阅分发侧另有 301 跳转至第三方订阅源的入口，协议类型与
   节点数量不可控。128MB 设备上须用 provider 的 `exclude` / `include` 把节点压到个位数。
 - 验证仍以**出口 IP 对比**为唯一通过标准（见第五节），不要只看 `generate_204`。
+
+## 九、透明代理实机打通与 K2P 特有运维要点（2026-12-03）
+
+> run #8 刷入 + 主路由形态改造 + ShellCrash 重装后的实测结论与踩坑记录。
+> 当日实测链路：ShellCrash 1.9.5beta4（`/etc/ShellCrash`，742 KB）+ mihomo v1.18.10
+> softfloat（`$TMPDIR/CrashCore`，RSS 31.7 MB 带双 provider）。
+
+**实测结果（出口 IP 金标准）**：
+
+| 路径 | 出口 | 判定 |
+|---|---|---|
+| 基线（K2P 直连 → 上游主网关 OpenClash） | 23.106.129.49 | 参照 |
+| K2P mihomo → 方案 D oc2（VLESS+TLS+Vision） | **152.70.100.0**（自建 VPS） | ✅ 真实穿透 |
+| 组内 delay：oc2 = 158 ms；JMS ss = 234 ms | reality ×4 与 oc1 超时 | 符合既往结案 |
+
+链路形态：WAN dhcp 上联主网段（网关 192.168.2.1）；LAN `192.168.1.0/24`，DHCP 池
+.100-.249；nft `tproxy to :7893` + fwmark → table 100（local default dev lo）；
+dnsmasq 53 → :1053 劫持，fake-ip `198.18.0.0/15`；双订阅走 `proxy-providers`
+（自建 sub.vless + JMS 订阅，节点活性以 group delay API 为准）。
+
+**K2P 特有运维要点（每条均当日实测验证）**：
+
+1. **内核版本钉取用 `custcorelink`**（ShellCrash.cfg 键）：不设则 stop/重启后
+   check_core 自动拉取**最新** mihomo（v1.19.x 解压 ~60 MB）直接撑爆 57.8M tmpfs。
+   当前值 = MetaCubeX 官方 v1.18.10 softfloat 精确 release URL。
+2. **`libs/core_tools.sh` 已打本地补丁**：core_check 校验通过后默认把内核 gz 持久化到
+   `$BINDIR/CrashCore.$zip_type`——16M NOR 的 overlay（6.6M 余量）装不下 9.8 MB gz，
+   实测触发 ENOSPC 级联失败（sed/cp/crontab 全挂）。补丁 = 该 `mv` 行改为 `rm -f "$1"`
+   （下载 → 解压进 /tmp → 丢弃 gz）。⚠️ **ShellCrash 升级会覆盖此补丁，升级后需重打**。
+3. **/tmp 装不下两份内核**：29.4 MB × 2 > 57.8M——不要在 /tmp 做内核副本备份，
+   `cp` 会半途 ENOSPC 产出残缺二进制（表现为 `-t` 段错误、随后被校验器删除）。
+4. **`redir_mod` 合法拼写 = `Tproxy`**（fw_nftables.sh 字面量，大小写敏感；
+   写 `TProxy` 会静默退回 Redir 分支，tproxy 规则不铺设）。
+5. **proxy-provider 的 `path` 必须位于 `-d` 家目录之下**：用相对路径
+   `providers/xxx.yaml`（= /etc/ShellCrash/providers/），写 /tmp 会被 mihomo 拒绝
+   （"path is not subpath of home directory"）。
+6. **`stop` 会删除 /tmp/CrashCore** → 每次重启服务经 custcorelink 重下 ~9.8 MB
+   （经上游代理约 10-30 s）；属设计而非故障。
+7. **内存**：mihomo RSS 31.7 MB（双 provider）下系统 available 仅 ~6 MB，
+   zram 58 MB 兜底（实测已吸收 3.4 MB）——维持"小客户端 + 精简规则"纪律。
+8. **透明拦截行为**：真实 IP 目标仅拦 common ports（22/80/443/8080/8443，可配）；
+   域名类流量经 fake-ip 全量拦截——客户端 DNS 必须指向本机（LAN DHCP 下发即如此）。
+9. 重启持久化（procd 自启 → bfstart → custcorelink 重下 → afstart 铺规则/劫持 DNS）
+   已单步验证；整机重启复测在设备档案待办。
