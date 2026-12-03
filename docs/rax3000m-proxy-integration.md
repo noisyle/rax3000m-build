@@ -13,7 +13,7 @@ VLESS+TLS+Vision（方案 D）时，构建层不需要改动；只改 PassWall �
 
 | 能力 | 来源 | 说明 |
 |---|---|---|
-| PassWall / xray-core | `passwall` + `passwall_packages` feed | arm64 原生；`passwall_packages` 末尾追加，覆盖官方同名包 |
+| PassWall / xray-core | `passwall` + `passwall_packages` feed | arm64 原生；同名包按 feeds 顺序装**官方版本**（首个提供者生效，c091498 构建实证），`luci-app-passwall` 仅第三方主源提供 |
 | geoip / geosite | `v2ray-geoip` / `v2ray-geosite` | 显式勾选；装到 `/usr/share/v2ray/` |
 | 时间同步 | `chrony` | TLS 证书校验依赖准确时间；首启停 `sysntpd` |
 | geo 自动更新 | `zz-rax3000m-passwall` | jsdelivr CDN，每日 4:00；字典序在 PassWall 自带预置之后 |

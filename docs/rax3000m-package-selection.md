@@ -32,19 +32,22 @@ CONFIG_PACKAGE_apk-mbedtls=y
 | 包 | 作用 | 备注 |
 |---|---|---|
 | `luci-app-passwall` | 代理主程序 / LuCI | 来自 `passwall` feed；旧 `xiaorouji` 主源已删除 |
-| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾，覆盖官方 feed 同名包 |
+| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；`luci-app-passwall` 仅第三方主源提供 |
 | `v2ray-geoip` / `v2ray-geosite` | 分流数据 | PassWall 的 LUCI_DEPENDS 不含，必须显式勾；装到 `/usr/share/v2ray/` |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
-| `smartdns` | 可选 DNS 加速 | `passwall_packages` 48.5 覆盖官方 46.1 |
+| `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |
 | `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端 |
 | `ca-bundle` | 证书信任链 | 严格校验（`skip-cert-verify=false`）依赖它；精简清单已确认保留 |
 
-geo 数据版本以 `passwall_packages`（Loyalsoldier 2026-11-26）为准，比官方 feed 新；
-在线更新直接覆盖，不冲突。首启 `zz-rax3000m-passwall` 把更新源换成 jsdelivr CDN。
+geo 数据实装**官方 feed 版本**（c091498 manifest 实测：geoip 202610050438-r1 / geosite
+20261009101206-r1；`passwall_packages` 的 2026-11-26 新版并不生效——同名包按 feeds
+顺序装官方版）。烤入旧版无碍：首启 `zz-rax3000m-passwall` 把更新源换成 jsdelivr CDN
++ 每日 4:00 自动更新，首更即换新。
 
 ## 四、网络与系统能力
 
-按现网用途保留：DDNS（no-ip.com + 3322.org）、WoL/etherwake、ksmbd（不用 samba4，避免 445 冲突）、
+按现网用途保留：DDNS（现网仅 3322.org 在用；no-ip.com 条目 2026-11-29 拍板弃用，
+`ddns-scripts-services` 含双 provider 仅作备选）、WoL/etherwake、ksmbd-server（现网同款；不引入 samba4 全家桶）、
 filebrowser、p910nd、ttyd、sqm + qos、mwan3、upnp、microsocks、adblock、statistics、
 attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc、aria2 / transmission。
 
@@ -76,7 +79,10 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
   包会被构建但不装进镜像。CI 防呆只拦 `=y`，拦 `=m` 会永远失败。
 - kmod 的 `DEPENDS` 会拖进一串依赖；manifest diff 时逐包核对预期清单。
 - 虚拟包替换：`ip-tiny` 与 `ip-full` 共享虚拟包 `ip`（本分支未采用）。
-- feed 覆盖顺序：`passwall_packages` 追加在 `feeds.conf.default` 末尾，同名包以它为准。
+- feed 同名包规则：`scripts/feeds install` 按 feeds.conf **顺序首个提供者生效**——
+  官方 feed 在前，`passwall_packages` 追加在后**不覆盖**同名包（c091498 构建实证，
+  修正此前"末尾优先装第三方版本"的预期）。要装第三方新版需把该源在 feeds.conf 置前
+  或对同名包 `scripts/feeds install -f`（可选优化，暂未做）。
 
 ## 八、变更纪律
 

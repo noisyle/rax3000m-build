@@ -25,7 +25,7 @@
 | 第三方 feed | `passwall` + `passwall_packages`（追加到 `feeds.conf.default` 末尾） |
 | 首启 LAN | `192.168.2.1` |
 | CI 产物 | artifact 名 `rax3000m-nand`，保留 90 天 |
-| 编译超时 | 330 分钟（约 3.5 小时量级） |
+| 编译超时 | 330 分钟（GitHub 6 小时硬上限内留余量；实际全量构建约 3.5 小时量级） |
 
 ## 脱敏说明
 
