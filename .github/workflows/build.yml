@@ -50,11 +50,27 @@ jobs:
       # 源：Openwrt-Passwall/openwrt-passwall（官方组织账号，原 xiaorouji 迁移后，
       # 2026-11-29 git ls-remote 验证 9f703eb）+ openwrt-passwall-packages（1ad2270）。
       # 注意：原 xiaorouji/openwrt-passwall 主源已删除（404），不可再用。
+      #
+      # ⚠️ 故障史（2026-12-03 run #9，main @ 0e8ff29）：passwall_packages 未钉死，
+      #   feed 上游把 v2ray-plugin 升到 5.57.0（go.mod 要求 go>=1.26.11），而 OpenWrt
+      #   v25.12.6 基座的 golang host 包仅 go 1.26.9（GOTOOLCHAIN=local 禁自动下载），
+      #   → v2ray-plugin 编译失败，exit 2（make -j 与回退 make -j1 V=s 同点栽跟头）。
+      #   该包由 luci-app-passwall 默认依赖拉入，非用户显式勾选；run #3（11-29 07:01）
+      #   在 5.57.0 更新（11-29 15:58）之前构建成功，可证为上游漂移而非仓库配置错。
+      #   修复：钉死两个 feed 到已验证良构 commit（复现 run #3 成功态、构建可复现、
+      #   并对 xray-core/sing-box/xray-plugin 等同喂 Go 包未来漂移免疫）。
+      #   ⚠️ 语法铁律（scripts/feeds 解析逻辑）：`;` 后接【分支名】（git clone --branch），
+      #   【^】后接【commit 完整 sha】（git fetch origin <sha> + checkout，detached HEAD）。
+      #   钉 commit 必须用 ^<完整sha>（与 v25.12.6 官方 feeds.conf.default 同款写法）；
+      #   写成 `;commit=<sha>` 会被当分支名 → fatal: Remote branch commit=... not found，
+      #   feeds update 全挂（run #10 教训，2026-12-03）。
+      #     passwall           → 9f703eb086befab2c980372ee7d000445baf825c（luci-app-passwall 26.11.23）
+      #     passwall_packages  → 1ad22706a9377880628a6fd334c6a20298d1281e（v2ray-plugin 5.49.0）
       - name: Setup feeds (official + PassWall)
         working-directory: openwrt
         run: |
-          echo "src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git" >> feeds.conf.default
-          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git" >> feeds.conf.default
+          echo "src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git^9f703eb086befab2c980372ee7d000445baf825c" >> feeds.conf.default
+          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
