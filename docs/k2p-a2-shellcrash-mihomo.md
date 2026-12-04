@@ -189,7 +189,9 @@ dnsmasq 53 → :1053 劫持，fake-ip `198.18.0.0/15`；双订阅走 `proxy-prov
    init 脚本不 `enable`——重启后服务不拉起（/etc/rc.d 无符号链接、logread 零记录），
    内核不下载、规则/DNS 全缺。**安装后必须 `/etc/init.d/shellcrash enable`**。注册后
    自启链 = procd → bfstart → custcorelink 重下内核（~10-30 s）→ afstart 铺 tproxy
-   规则 + DNS 劫持，开机后约 1-2 分钟全链就绪。
+   规则 + DNS 劫持，开机后约 1-2 分钟全链就绪。（⚠️ 该自启链存在"先通电后插线 /
+   PPPoE 慢拨号"竞态，2026-12-04 已修复——见 §十；重放脚本
+   `scripts/k2p-shellcrash-bootfix.sh`）
 10. **节点组选择不跨重启**：源配置 `profile.store-selected` 会被 ShellCrash 改写器
    丢弃，cache.db 落盘行为存疑——重启后 PROXY 组回落默认节点（oc1）。重启后经
    API/面板一条 put 切回 oc2 即可；或将 PROXY 组改 url-test 自选最快节点。
@@ -200,3 +202,41 @@ dnsmasq 53 → :1053 劫持，fake-ip `198.18.0.0/15`；双订阅走 `proxy-prov
    无握手环节、容错最高 → "只剩 ss 可用"是幸存者偏差，不是节点死亡。判活纪律：
    先重测一轮，再用出口 IP 金标准。附注：RAX 基线出口 23.106.129.49 = JMS c50s4
    节点本机——主网关与 K2P 现共用同一出口节点。
+
+## 十、开机自启竞态：先通电后插线 / PPPoE 慢拨号（2026-12-04 修复）
+
+> 现象：先通电、后插 WAN 线（或将来 PPPoE 拨号较慢）时，重启后 ShellCrash 服务死透——
+> 日志只剩 check_network 的「当前设备无法连接网络，已停止启动！」，/tmp 无核心、无进程，
+> 之后插线/拨号成功也无人拉起。改 PPPoE 后拨号比 dhcp 更慢，此竞态**必现**。
+
+**根因**：S99shellcrash 在 WAN 就绪前运行；`check_network`（starts/check_network.sh）
+对 4 个目标各 ping 3 次（无网时 ≈2 分钟徒劳重试）后 `exit 1` → init.d 不建 procd
+实例，且**全程无重试机制**。附注：无 RTC 设备开机用 sysfixtime 假时钟（取 /etc 最新
+mtime），日志时间戳可能"倒流"——排查时以 `uptime` 为准，别被日志日期骗了。
+
+**修复（v2，两轮重启实测通过）**：
+
+1. `/etc/init.d/shellcrash` `start_service()` 开头：等网循环（ping 223.5.5.5，
+   3s×60=180s 上限，覆盖 PPPoE 慢拨号）+ `pidof CrashCore` 幂等护栏；「放弃/成功」
+   两出口写 `/var/lock/sc.s99stamp` 图章。
+2. `/etc/hotplug.d/iface/99-shellcrash-wan`：wan ifup 且图章在位（=S99 已完工）且
+   服务未跑时才拉起；开机窗口内无图章**静默跳过**——避免与 S99 并发双实例。
+
+**v1 翻车实录（勿重犯）**：v1 hotplug 无图章检查，重启实测时 wan ifup（22:01:27）与
+S99 下载核心（22:01-22:02）**并发启动 → 两个 procd 实例 → mihomo 端口冲突起而复死**，
+比不打补丁更糟。教训：`pidof` 守卫罩不住 bfstart 的 20-50 s 下载窗口，跨入口并发
+必须用"完工图章"串行化。
+
+**重放（刷机 / ShellCrash 重装或升级后必做）**：
+
+    scp scripts/k2p-shellcrash-bootfix.sh root@<设备IP>:/tmp/
+    ssh root@<设备IP> sh /tmp/k2p-shellcrash-bootfix.sh
+
+幂等可重跑（从 `.bak-bootrace` 备份重建）；回滚命令脚本运行尾部有输出。
+⚠️ ShellCrash 升级会重写 `/etc/init.d/shellcrash` → **升级后必须重跑本脚本**
+（hotplug 文件升级不会动，但 init.d 补丁会被覆盖）。
+
+**配置口径注记（2026-12-04 实测）**：现配置 `redir_mod=Mix / dns_mod=mix`，与 §九
+记载的 `Tproxy`/`fake-ip` 不一致（来源待考，疑 12-03 重装时选项变化）。Mix 口径下
+规则齐备（DNS 劫持 53→1053、mixtcp `redirect to :7892`、cn_ip 绕过），出口金标准
+通过——保留现口径运行；若改回 Tproxy 注意 §九-4 的大小写拼写。
