@@ -60,7 +60,7 @@
 | 引导链中立性 | itb 含 `config-1`/bootconf，官方链可引导（findings 实证） | 官方源码直出，同性质（run#11 官方链实跑为证） |
 | 短板 | 纯净度/定制深度受限；上游核更新滞后一拍 | AGH/OpenClash 不内置（真需要可运行时装）；维护责任在自己。**AGH 无官方源包**——需手动装 GitHub release 二进制，或 `adblock`+dnsmasq 轻量替代（run#12 已知 gap，待需求出现再决策） |
 
-## 五、代理核心对比：mihomo / sing-box / xray-core（2026-12-05 补充）
+## 四、代理核心对比：mihomo / sing-box / xray-core（2026-12-05 补充）
 
 > 触发问题：三种核心性能/兼容性对比；K2P 现役是否 mihomo(ShellCrash)——**是**（K2P README 实测档案：
 > ShellCrash 1.9.5beta4 + mihomo v1.18.10 **softfloat**，RSS 31.7MB 带 provider，tproxy+fake-ip，
@@ -90,7 +90,7 @@ mihomo 支持（JMS 不用，换机场留意）。xray 不可替代场景 = 自�
 Vision/REALITY 服务端权威。两台设备现役组合各自匹配生态位，无需纠错；K2P 天花板在 CPU 架构（softfloat
 mipsel），换核无解，RAX 才是性能正解（呼应 run#12 主路线）。
 
-## 四、战略结论
+## 五、战略结论
 
 1. **自编译主路线不动**——run#12 已通过全部验收（体积/manifest 红线/哈希对账），等 TTL 救援上线。
 2. **mzwrt 的三个新定位**（不白比）：
