@@ -45,8 +45,10 @@ jobs:
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # 追加 PassWall 第三方 feed（luci-app-passwall + 依赖包；用 echo 而非 heredoc，
-      # 避免 YAML 缩进污染 feed 行）。openclash 已按用户拍板弃用。
+      # PassWall 第三方 feed（run #12 起用途变化：镜像不烤 PassWall，只编 .apk 随
+      # artifact 发布，运行时 scp + apk add 本地安装——findings §6.2）。
+      # .config 里 passwall 系全部 =m（编包不进 rootfs），feed 仍须 setup+install。
+      # 用 echo 而非 heredoc，避免 YAML 缩进污染 feed 行。openclash 已按用户拍板弃用。
       # 源：Openwrt-Passwall/openwrt-passwall（官方组织账号，原 xiaorouji 迁移后，
       # 2026-11-29 git ls-remote 验证 9f703eb）+ openwrt-passwall-packages（1ad2270）。
       # 注意：原 xiaorouji/openwrt-passwall 主源已删除（404），不可再用。
@@ -81,9 +83,10 @@ jobs:
       # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
       #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
       # 预置内容（2026-11-29 增补后共三份）：
-      #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.2.1、
-      #     apk 源切清华（25.12 默认 apk，源文件是 /etc/apk/repositories.d/
-      #     distfeeds.list，非 opkg 的 distfeeds.conf）、时区、chrony 接管 NTP；
+      #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.3.1/24
+      #     （2026-12-05 定编）、apk 源切清华 + 过滤 passwall feed 行（25.12 默认
+      #     apk，源文件是 /etc/apk/repositories.d/distfeeds.list）、时区、
+      #     chrony 接管 NTP、无线默认开启、dropbear 解绑接口；
       #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 更新源换
       #     jsdelivr CDN + 每日自动更新（zz- 保证字典序在 PassWall 自带的
       #     luci-app-passwall uci-defaults 之后，否则其默认配置骨架不会生成）；
@@ -100,20 +103,27 @@ jobs:
       # 防呆：defconfig 若静默丢弃设备符号（例如缺少 TARGET_MULTI_PROFILE=y），
       # 构建会回退到 filogic 默认机型 openwrt_one——白白浪费 3.5 小时。
       # 这里在 1 分钟内快速失败，避免再次产出「机型错误」的固件。
-      # 追加校验两项：
-      #   1) luci-app-passwall——PassWall 第三方 feed 地址 2026-11-29 刚换过
-      #      （原 xiaorouji 主源已删除），feed 失效时符号会被静默丢弃；
-      #   2) USE_APK——apk 模式下 base-files 才生成 /etc/apk/repositories.d/distfeeds.list，
-      #      换源脚本的 sed 目标依赖该文件存在。
+      # run #12 校验集（2026-12-05 随瘦镜像调整）：
+      #   1) 设备符号 cmcc_rax3000m——防 profile 回退；
+      #   2) luci=y——瘦镜像新增烤入（web 界面）；
+      #   3) dnsmasq-full=y——PassWall 运行时装的硬依赖，且避免运行时包替换；
+      #   4) USE_APK——apk 模式下 base-files 才生成 /etc/apk/repositories.d/distfeeds.list，
+      #      换源脚本的 sed 目标依赖该文件存在；
+      #   5) kmod-tcp-bbr——裸内核符号会被 defconfig 静默丢弃，必须 kmod 包；
+      #   6) luci-app-passwall=m / v2ray-geoip=m——artifact 路径保证：=y 会撑爆
+      #      瘦镜像，丢失（未选中）则 passwall .apk 不产出。
       - name: Verify target device
         working-directory: openwrt
         run: |
           grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y' .config \
             || { echo '::error::设备符号丢失：defconfig 未识别 RAX3000M（检查 TARGET_MULTI_PROFILE=y 与 DEVICE 行），已回退到默认机型 openwrt_one'; exit 1; }
           echo 'OK: 设备符号 = cmcc_rax3000m'
-          grep -q '^CONFIG_PACKAGE_luci-app-passwall=y' .config \
-            || { echo '::error::PassWall 符号丢失：第三方 feed 未生效（检查 Setup feeds 步的 passwall / passwall_packages 源地址与网络）'; exit 1; }
-          echo 'OK: luci-app-passwall 已选'
+          grep -q '^CONFIG_PACKAGE_luci=y' .config \
+            || { echo '::error::luci 丢失：瘦镜像必须烤入 web 界面（检查 .config 的 luci 段）'; exit 1; }
+          echo 'OK: luci 已选（web 界面烤入）'
+          grep -q '^CONFIG_PACKAGE_dnsmasq-full=y' .config \
+            || { echo '::error::dnsmasq-full 丢失：PassWall 运行时装的硬依赖（nftset），且烤入可避免运行时 dnsmasq 包替换中断 DNS'; exit 1; }
+          echo 'OK: dnsmasq-full 已选'
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
           echo 'OK: USE_APK=y（apk 包管理器）'
@@ -122,9 +132,12 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
             || { echo '::error::kmod-tcp-bbr 丢失：BBR 必须用 kmod 包启用（裸内核符号会被 defconfig 丢弃），检查包名拼写'; exit 1; }
           echo 'OK: kmod-tcp-bbr（BBR 内核模块）'
-          grep -q '^CONFIG_PACKAGE_v2ray-geoip=y' .config \
-            || { echo '::error::v2ray-geoip 丢失：geo 数据未烤入（luci-app-passwall 依赖不含它，须显式勾选；检查 passwall_packages / 官方 packages feed）'; exit 1; }
-          echo 'OK: v2ray-geoip（geo 数据）'
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall=m' .config \
+            || { echo '::error::luci-app-passwall 不是 =m：瘦镜像路线必须 =m（只编 .apk 不进镜像）；=y 会撑爆镜像，未选中则 artifact 断供'; exit 1; }
+          echo 'OK: luci-app-passwall =m（artifact 路径）'
+          grep -q '^CONFIG_PACKAGE_v2ray-geoip=m' .config \
+            || { echo '::error::v2ray-geoip 不是 =m：geo 数据随 artifact 发布（=y 会把 ~15MB 数据烤进瘦镜像）'; exit 1; }
+          echo 'OK: v2ray-geoip =m（artifact 路径）'
 
       - name: Download sources
         working-directory: openwrt
@@ -135,14 +148,46 @@ jobs:
         run: |
           make -j$(nproc) || make -j1 V=s
 
-      - name: Show firmware output
+      # 瘦镜像体积门禁（run #12 新增，findings §八 教训的构建侧落地）：
+      # sysupgrade.itb ≤28MB 是 fip-fit（web 版 uboot）读卷的安全线（22.56/28.25 MiB
+      # 实证安全，48/65MB 挂死）。预算 ~20MB：超 28MB 警告、超 29MB 直接失败——
+      # 防止依赖膨胀悄悄把镜像推回「fip-fit 无法引导」区间。
+      - name: Firmware size gate
         run: |
-          echo "=== firmware output ==="
-          ls -lh openwrt/bin/targets/mediatek/filogic/
+          ITB=$(find openwrt/bin/targets/mediatek/filogic -name '*sysupgrade*.itb' | head -1)
+          [ -n "$ITB" ] || { echo '::error::找不到 sysupgrade.itb 产物'; exit 1; }
+          SZ=$(stat -c%s "$ITB")
+          MB=$((SZ / 1048576))
+          echo "sysupgrade.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>28MB, fail>29MB (fip-fit 兼容线)"
+          if [ "$MB" -gt 29 ]; then echo "::error::镜像 ${MB}MB 超过 29MB 硬上限（fip-fit 无法引导大卷），检查 .config 是否混入大包"; exit 1; fi
+          if [ "$MB" -gt 28 ]; then echo "::warning::镜像 ${MB}MB 已超 28MB 安全线（fip-fit 边界），建议瘦身"; fi
+
+      # PassWall .apk 收集（run #12 新增）：=m 包产物落在 bin/packages/<arch>/<feed>/
+      # 目录（按 feed 名分目录）；官方 feed 里编出的 sing-box/geo 也一并收集——
+      # 运行时安装清单（findings §6.2）：
+      #   scp passwall-apk/*.apk root@192.168.3.1:/tmp/
+      #   apk add ./passwall-apk 依赖件 && apk add ./luci-app-passwall-*.apk
+      #   （核心 sing-box 官方源也可直接 apk add；geo 离线首装用 artifact 版）
+      - name: Collect PassWall apks
+        run: |
+          mkdir -p passwall-apk
+          find openwrt/bin/packages -path '*passwall*' -name '*.apk' -exec cp -v {} passwall-apk/ \;
+          find openwrt/bin/packages -name 'sing-box-*.apk'  -exec cp -v {} passwall-apk/ \;
+          find openwrt/bin/packages -name 'v2ray-geo*.apk'  -exec cp -v {} passwall-apk/ \;
+          echo "=== passwall apk 集合 ==="
+          ls -lh passwall-apk/
+          [ -e passwall-apk/luci-app-passwall-*.apk ] || { echo '::error::luci-app-passwall .apk 未产出（passwall feed 失效或 =m 丢失）'; exit 1; }
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
           name: rax3000m-nand
           path: openwrt/bin/targets/mediatek/filogic/
+          retention-days: 90
+
+      - name: Upload PassWall apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: passwall-apk
+          path: passwall-apk/
           retention-days: 90
