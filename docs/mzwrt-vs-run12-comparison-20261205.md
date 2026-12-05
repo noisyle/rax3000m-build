@@ -60,6 +60,36 @@
 | 引导链中立性 | itb 含 `config-1`/bootconf，官方链可引导（findings 实证） | 官方源码直出，同性质（run#11 官方链实跑为证） |
 | 短板 | 纯净度/定制深度受限；上游核更新滞后一拍 | AGH/OpenClash 不内置（真需要可运行时装）；维护责任在自己。**AGH 无官方源包**——需手动装 GitHub release 二进制，或 `adblock`+dnsmasq 轻量替代（run#12 已知 gap，待需求出现再决策） |
 
+## 五、代理核心对比：mihomo / sing-box / xray-core（2026-12-05 补充）
+
+> 触发问题：三种核心性能/兼容性对比；K2P 现役是否 mihomo(ShellCrash)——**是**（K2P README 实测档案：
+> ShellCrash 1.9.5beta4 + mihomo v1.18.10 **softfloat**，RSS 31.7MB 带 provider，tproxy+fake-ip，
+> 2026-12-03 出口 IP 金标准通过，oc2 158ms）。
+
+| 维度 | mihomo (Clash.Meta) | sing-box | xray-core |
+|---|---|---|---|
+| 出身 | Meta 系，接管 Clash 生态 | SagerNet 团队 | XTLS 项目（REALITY/Vision 发明者） |
+| 语言 | Go（吞吐三者同级） | Go | Go |
+| 协议覆盖 | **最广**（含私有 snell）+ hysteria2/tuic | 广 + hysteria2/tuic | xray 系为主，无 hysteria2/tuic |
+| REALITY | 客户端兼容 | 客户端+服务端完整 | 参考实现，服务端最全 |
+| 订阅生态 | **机场事实标准**（Clash YAML 直吃） | 靠 PassWall 代解析/机场原生 | 面板转换 |
+| 规则/内存 | 大 provider 吃内存（K2P 实测 RSS 31.7MB ≈ 25% RAM） | rule-set(.srs) 内存最友好 | 最轻 |
+| TUN | 原生 | 原生 | 无（需外挂） |
+| 现役宿主 | K2P（ShellCrash）/ mzwrt（OpenClash 0.48.002） | run#12 拍板路线（PassWall，1.13.21 实机验证） | 无宿主（run#11 双核时代退役） |
+
+**性能三真相**：①同为 Go，吞吐决定性变量是设备——MT7981 双 A53@1.8GHz(arm64) vs MT7621 双 880MHz(mipsel)；
+K2P 还叠加 softfloat 结构性折扣（24kc 无 FPU）。②真正的核级差异点：XTLS-Vision（TLS 站点免双重加密，
+xray 王牌）与 hysteria2/tuic（丢包线路，mihomo/sing-box 有 xray 无）。③内存策略：.srs 规则集 >
+mihomo provider；128MB 设备上是硬约束，512MB 无感。
+
+**兼容性场景账**：JMS Clash YAML 订阅 → mihomo 零转换；sing-box 路线由 PassWall 代解析（run#11 已验证
+5 节点全通）。Reality 客户端已被 mihomo（K2P oc2 金标准）与 sing-box（run#11）双核实测。snell 仅
+mihomo 支持（JMS 不用，换机场留意）。xray 不可替代场景 = 自建 Reality/Vision 服务端，纯客户端无必要。
+
+**结论**：三家是生态位竞争——mihomo 赢订阅生态+协议广度、sing-box 赢规则内存效率+工程整洁、xray 赢
+Vision/REALITY 服务端权威。两台设备现役组合各自匹配生态位，无需纠错；K2P 天花板在 CPU 架构（softfloat
+mipsel），换核无解，RAX 才是性能正解（呼应 run#12 主路线）。
+
 ## 四、战略结论
 
 1. **自编译主路线不动**——run#12 已通过全部验收（体积/manifest 红线/哈希对账），等 TTL 救援上线。
