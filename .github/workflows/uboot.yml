@@ -1,0 +1,65 @@
+name: Build bl-mt798x web uboot
+
+# 自构建 web 版 uboot（hanwckf/bl-mt798x：MTK 原厂 ATF + U-Boot + 简易 webui）。
+# 背景（findings §6.3 / IR-20261205）：现役 fip-fit 是 2023-09 老构建（U-Boot 2022.07），
+# 存在大卷挂死问题；bl-mt798x 20241115 起（U-Boot 2023.07）含 mainline FIT 支持（#80），
+# 且 webui 全套保留——自构建可跟踪 master 最新修复，产物用于 TTL/官方链软通道刷写试验。
+# ⚠️ 坏块管理语义：bl-mt798x 用 NMBM（非 MTK BMT），与官方 uboot 的 BMT 表互不识别
+# （IR-20261205 §三 L1 次要嫌疑层）。刷写必须 bl2+fip 成对考虑，且只从「可救」环境操作
+# （TTL 串口在位 / 官方链软通道 + 冷启动验证铁律）。
+#
+# 触发：手动（Actions 标签页 → Run workflow）。构建产物仅上传 artifact，不发布 release。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'bl-mt798x 分支/commit（默认 master）'
+        required: false
+        default: 'master'
+
+jobs:
+  build-uboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          # aarch64 交叉 gcc（build.sh 的 CROSS_COMPILE=aarch64-linux-gnu-）+
+          # U-Boot 2023 构建件（bison/flex/bc/openssl 头/swig/dtc/cpio）
+          sudo apt-get install -y build-essential gcc-aarch64-linux-gnu \
+            python3 python3-dev bison flex bc libncurses-dev libssl-dev \
+            swig device-tree-compiler cpio
+
+      - name: Clone bl-mt798x (with submodules)
+        run: |
+          git clone --recursive --depth 1 \
+            https://github.com/hanwckf/bl-mt798x.git bl-mt798x
+          cd bl-mt798x
+          git fetch --depth 1 origin "${{ github.event.inputs.ref }}" || true
+          git checkout "${{ github.event.inputs.ref }}" 2>/dev/null || true
+          git submodule update --init --recursive
+          echo "=== 构建配置预览 ==="
+          ls atf-*/configs/ | grep -i rax3000m || true
+          ls uboot-*/configs/ | grep -i rax3000m || true
+
+      # 与本地使用方式一致：SOC=mt7981 BOARD=cmcc_rax3000m（SPI-NAND 版）；
+      # FIXED_MTDPARTS 默认 1（fixed mtdparts 编入，运行时 env 的 mtdparts 不生效，
+      # 分区表固定 bl2/env/factory/fip/ubi —— 与现役布局一致，IR 文档 §一）。
+      # 产物：output/mt7981_cmcc_rax3000m-fip-fixed-parts.bin（bl2.img 仅当 ATF
+      # config 开 ALL_NO_SEC_BOOT 才产出；cmcc_rax3000m 通常配原厂 preloader 使用）。
+      - name: Build (SOC=mt7981 BOARD=cmcc_rax3000m)
+        working-directory: bl-mt798x
+        run: |
+          SOC=mt7981 BOARD=cmcc_rax3000m ./build.sh
+          echo "=== 产物 ==="
+          ls -lh output/
+
+      - name: Upload uboot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bl-mt798x-cmcc_rax3000m
+          path: bl-mt798x/output/
+          retention-days: 90
