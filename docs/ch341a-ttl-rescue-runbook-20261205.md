@@ -96,6 +96,14 @@ mtd write fip $loadaddr $filesize
 | `mt7981_cmcc_rax3000m-bl2.bin` | **bl-mt798x master 自构建 bl2**（238,432B，ATF BL2 含 DDR4 训练参数；与原厂 preloader 不同源，实机训练需 TTL 实测） | `59414d69` |
 | `mt7981_cmcc_rax3000m-fip-fixed-parts.bin` | **bl-mt798x master 自构建 fip**（756,465B，U-Boot 2023.07 + mainline FIT + webui；与上者成对，NMBM 同血统配对） | `c30c0494` |
 | `programmer-fip-part-2mib-padded.bin` | **编程器专用**：官方 FIP + 0xFF 补齐至恰好 2MiB（fip 分区整镜像，写物理偏移 0x380000；⚠️ 不可走 TFTP） | `5c4aeeaf` |
+| `run12-sysupgrade.itb` | **run#12 瘦镜像**（12,845,326B = 12.25MiB，fip-fit 兼容线内大幅冗余；manifest 148 包 vs run#11 334 包，-56%；sha256 与构建自带校验和对账一致） | `91925355` |
+| `run12-initramfs-recovery.itb` | **run#12 瘦 recovery**（10,747,904B；比 run#11 版 23.66MB 小一半多，官方 uboot bootmenu TFTP 引导首选） | `7ca2eee6` |
+
+**run#12 passwall-apk 弹药**（2026-12-05 验收，`download/passwall-run12/`，9 件）：luci-app-passwall
+26.11.23-r1 + i18n-zh-cn + sing-box 1.13.21 + v2ray-geoip/geosite + chinadns-ng + dns2socks +
+ipt2socks + tcping。依赖闭包已验证：microsocks 官方源在线解析 ✓；lyaml 为死符号（feed 不存在，
+defconfig 丢弃 + 依赖被忽略）→ apk 元数据不含它，安装不受影响（仅 Clash-YAML 订阅解析不可用）。
+运行时安装：`scp passwall-run12/*.apk root@192.168.3.1:/tmp/ && apk add /tmp/*.apk && apk add /tmp/luci-app-passwall-*.apk`。
 
 TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0.0.0.0:69，root 即 tftp-root；后台命令 2 小时会被强杀，用时现启）。PC 侧 `192.168.1.254` secondary 已补回（ifIndex 18）。
 
@@ -111,7 +119,7 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 
 ## 九、Phase 2（救回后，按用户既定优先级）
 
-1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）——**CI 已就绪**（build.yml 瘦镜像路线 + passwall artifact + 体积门禁）
+1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）——**✅ 已构建并验收**（2026-12-05，CI run#12：sysupgrade.itb 12.25MiB，门禁 [28/29MB] 零警告；manifest 148 包红线全净；双镜像 + passwall-apk 已入库，见 §七）
 2. 瘦镜像刷入（经 run#11 sysupgrade 或 TFTP recovery）
 3. **瘦卷到位后**才把 fip 换回 fip-fit 家族（≤28MB 卷读取已实证安全）——两种选择：
    a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套 + **大卷挂死疑似已修**（离线证据：FIT 命令集齐全；实测定论需 TTL/刷写后观察）；bl2+fip **必须成对刷**（NMBM 同血统）
