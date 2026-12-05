@@ -21,22 +21,28 @@ VLESS+TLS+Vision（方案 D）时，构建层不需要改动；只改 PassWall �
 
 ## 三、PassWall 节点参数约定（脱敏）
 
-按 `<订阅地址>` 生成的小订阅导入后，核对以下字段：
+> **2026-12-05 实态更新**：当前生效订阅（JMS）的 VLESS 节点已全部升级为
+> **VLESS + Reality**（不再是普通 TLS + fallbacks）。下表为运行时实测字段；
+> 旧基线（普通 TLS、`SNI=<节点域名>`、无 Reality 参数）仅对旧自建订阅有效，已不引用。
+> 字段名为 PassWall uci 选项（源：`util_xray.lua`/`util_sing-box.lua`），LuCI 表单同名。
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| 类型 / 传输 | VLESS / `tcp` | 不再是 WebSocket，没有 `path` 字段 |
-| 端口 | `443` | 与服务端 Xray 独占端口一致 |
+| 类型 / 核心 | VLESS / **sing-box** | 烤入镜像的 xray-core（26.3.27）低于 luci-app-passwall 26.337 的最低核心要求（26.9.9），**运行时以 sing-box 1.13.21（官方 packages feed，清华镜像可达）替代**；见 §六 |
+| 端口 | `443` | |
 | UUID | 由订阅提供 | 不写入仓库 |
-| 传输安全 | TLS | 普通 TLS，不是 Reality |
-| SNI | `<节点域名>` | 严格校验；填 IP 或留空会握手失败并落到回落页 |
-| flow | `xtls-rprx-vision` | 必填；留空退化为普通 VLESS |
-| ALPN | `http/1.1` | 与服务端一致；不要协商 h2 |
-| 其他 Reality 参数 | 不填 | 不需要 publicKey / shortId / client-fingerprint |
+| 传输 | `tcp` | |
+| flow | `xtls-rprx-vision` | 必填 |
+| TLS | `tls='1'` 且 **`reality='1'`** | stream_security=reality |
+| SNI（serverName） | 订阅提供（`servername`） | Reality 伪装站点，严格校验 |
+| reality_publicKey | 订阅提供（`reality-opts.public-key`） | 必填，缺失握手失败 |
+| reality_shortId | 订阅提供（`reality-opts.short-id`） | 必填 |
+| fingerprint | `chrome` | uTLS 模拟；PassWall 缺省即 chrome |
+| ALPN | 无需显式指定 | Reality 流程不协商 h2（旧基线的 h1.1 约束随普通 TLS 废止） |
+| 主节点引用 | `passwall.@global[0].node` | **新版字段**；旧版 `tcp_node/udp_node` 不再触发代理模式（实测「运行于非代理模式」） |
 
-> `client-fingerprint` 是 mihomo 客户端侧字段；PassWall/xray 侧不需要它。
-> 订阅基线以自建 `<订阅地址>` 为准，旧 VMess+WS 订阅已下线，不再引用。
-> 第三方转发入口（301 跳转）仅作备用，协议类型与节点数量不可控。
+> OpenClash/mihomo 侧的 `client-fingerprint: chrome` 对应 PassWall 的 `fingerprint`
+> 选项（缺省 chrome，可不写）；mihomo 特有字段其余不适用。
 
 ## 四、验证方法
 
@@ -57,6 +63,16 @@ VLESS+TLS+Vision（方案 D）时，构建层不需要改动；只改 PassWall �
 | geo 更新源变更 | 否 | 是，改 `zz-rax3000m-passwall` |
 | 证书 / 时间同步异常 | 否 | 查 `chrony` 与 `ca-bundle` |
 
-## 六、合规
+## 六、核心与界面版本错位（2026-12-05 实测发现）
+
+| 项 | 事实 |
+|---|---|
+| 现象 | PassWall 26.337（luci-app-passwall，passwall feed）生成的 Xray 配置含新语法（`version` 段 / `finalRules`），烤入镜像的 xray-core **26.3.27**（官方 packages feed）校验失败：`this config must be run on version 26.9.9 or higher` → 核心进程起不来，nft 规则把流量 REDIRECT 到无人监听的 1041 端口（流量黑洞，本机 wget 报 Operation not permitted） |
+| 根因 | 同名包多 feed 提供时的取用顺序（§二）：xray-core 取官方版本，luci-app-passwall 取第三方版本——两个 feed 的版本节奏不同步 |
+| 运行时解（已验证） | `apk add sing-box`（官方 packages feed，1.13.21-r1，清华可达）→ 节点 `type` 改 `sing-box` → 全部 Reality 功能实测通过 |
+| 构建侧解（待办） | 三选一：feeds 顺序把 passwall_packages 前置 / .config 显式 provider 选择 / 预置 sing-box 为默认核心。详见 `run11-flash-findings-20261205.md` §四 #3 |
+| 伴生问题 | 构建侧 passwall 两个 feed 的 URL 被烤入运行时 `/etc/apk/repositories.d/distfeeds.list`，但清华镜像无此二 feed → 每次 apk 操作双 404 警告（不影响官方源功能），预置中应删除 |
+
+## 七、合规
 
 以上仅用于自有测试环境的运维与固件维护；实际使用请遵守相关法律法规。

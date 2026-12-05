@@ -74,18 +74,19 @@
 - 本地只留可刷镜像 + `manifest` + `sha256sums` + `config.buildinfo`，不留 `packages/` 目录。
 - 历史归档按同一规则维护，过期或已被新版本取代的按原则清理。
 
-## 八、实机现状与验证边界（2026-11-29 快照，刷机决策前必读）
+## 八、实机现状与验证边界（2026-12-05 快照，刷机决策前必读）
 
-> 依据本地刷机档案（rax3000m/README.md 第二节与待办节）。本节补齐本文前几节
-> "只记录构建侧事实"留下的空白。
+> 11-29 快照（c091498 失败暂停态）已作废。完整证据链与构建迭代清单见
+> **`run11-flash-findings-20261205.md`**，此处仅保留决策要点。
 
 | 项 | 事实 |
 |---|---|
-| 设备现役系统 | **mzwrt 25.12**（成品路线，OpenClash 透明代理，主网关）——不是本仓库产物 |
-| 本仓库产物实刷记录 | **仅一次且失败**：c091498 自编译 sysupgrade.itb 试刷**未起**（引导失败），排查已暂停（用户 2026-11-29 明示） |
-| 暂停期间的前置决策 | 续查前先决策是否**换刷官方 ddr4 FIP**（`cmcc_rax3000m-nand-ddr4-bl31-uboot.fip`，1,062,988 B，装得下 2 MiB FIP 分区）作为排查方向 |
-| 失败件溯源 | 本地档案 `download/selfbuild-c091498/`（sysupgrade.itb SHA256 `4f348ebdea0ceaf3e0088c43f76507abc7514ee2263a6bc80f7dc89806986c99`，与构建核验记录一致）；排查证据存本地临时目录（易失，续查前先归档） |
-| 对 §四 的影响 | "同目标 sysupgrade 直刷"对本仓库产物属**未验证路径**；理论同构（§九 互通性）不等于实机已证 |
+| 本仓库产物实刷记录 | run #11（main @ `9a7401d`，sysupgrade.itb 68,157,710 B，SHA256 `496212bf…`）**成功上线**，稳定运行于二级路由调试态（详见 findings §五） |
+| 引导链（在役） | **12-05 晚起为挂死态**：stock BL2（`b7e19b2c…`）+ fip-fit（`2821db8d…`）+ 65MB run#11 卷——刷回 fip-fit 后冷启动整机挂死，软通道全关，待 CH341A TTL 救援（**故障档案 `incident-20261205-fipfit-brick.md`**，恢复手册 `ch341a-ttl-rescue-runbook-20261205.md`）。官方三件套曾于 12-04～12-05 稳定引导 run#11（`50aa4a8c…`/`a519e353…`，DDR4 物理验证通过）；实机 RAM=512MB |
+| c091498 / run #11 早期失败根因 | **fip-fit（2022-2023 社区 uboot）对大卷挂死**（最终形态，非 ~32MiB 截断常数）：65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断、≤28MB 安全；官方链 `ubi read` 读整卷无上限。演化史见 incident 文档 §四 |
+| 官方链软恢复通道 | RESET 上电触发 TFTP recovery（内嵌 serverip=192.168.1.254 + bootfile 名，蓝灯）；`boot_tftp_forever` 无限兜底；**无 web recovery**（RESET 语义=触发 TFTP，非网页）。已实战验证 |
+| bl2/fip 写入边界 | 内核层 dts read-only 全灭 ✓（与 recovery 血统无关）；但 **官方 uboot env 内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` 等，`fw_setenv` 注入 bootcmd 可软触发）——12-05 已实战使用并直接导致挂死事件（TFTP + uboot 层 mtd 写入，哈希命中但冷启动挂死）。**教训：软通道写入后必须冷启动验证；bootloader 手术前必须有串口在位** |
+| 上一代失败件 | c091498 未能引导的根因与 run #11 相同（32MiB cap），**非镜像内容问题**，随官方链上线已间接平反 |
 
 ## 九、bootloader 恢复体系（FIT，摘要自本地刷机档案）
 
