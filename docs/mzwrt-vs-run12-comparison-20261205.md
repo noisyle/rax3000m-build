@@ -90,6 +90,18 @@ mihomo 支持（JMS 不用，换机场留意）。xray 不可替代场景 = 自�
 Vision/REALITY 服务端权威。两台设备现役组合各自匹配生态位，无需纠错；K2P 天花板在 CPU 架构（softfloat
 mipsel），换核无解，RAX 才是性能正解（呼应 run#12 主路线）。
 
+## 六、烤入层 vs 运行时层：空间归属与 apk 管理语义（2026-12-05 补充）
+
+| 层 | 内容 | 位置 | apk 管理能力 |
+|---|---|---|---|
+| 烤入集（.config `=y`：LuCI+中文+dnsmasq-full+chrony+kmod 防呆+base-files 定制） | 固件一部分 | **/rom**（squashfs 12.25 MiB） | `apk info` 可见（K2P run#8 实测 171 项）；`apk add` 新版可 overlay 遮蔽升级；`apk del` 白痕遮蔽但 **squashfs 空间不释放**（overlayfs 物理属性，与包管理器无关——21.02 踩坑同理）；**内核/kmod 不可运行时升级**（ABI 绑定，必须 sysupgrade） |
+| 运行时层（PassWall 9 件 apk 及一切 `apk add`） | 用户安装 | **overlay**（rootfs_data，run#12 刷后约 ~100 MiB 空闲） | 全权：add/del/upgrade 真装真卸真回血 |
+
+**实操纪律**：烤入层当「固件身份」对待——升级唯一正道 = 重跑 CI 出新固件再 sysupgrade（定制随镜像走
+且可复现）；不要对官方源全量 `apk upgrade`（官方 base-files 会覆盖带定制（rc.local 护栏等）的本地
+base-files）。运行时层按名升级自由操作。一句话：**/rom = 固件指纹（CI 可复现），overlay = 用户自由
+（apk 全权管理）**。
+
 ## 五、战略结论
 
 1. **自编译主路线不动**——run#12 已通过全部验收（体积/manifest 红线/哈希对账），等 TTL 救援上线。
