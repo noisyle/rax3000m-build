@@ -38,6 +38,13 @@
 - 对 **run#12 不成立**（12.25 < 28.25，小 16 MiB）——瘦镜像路线把结论反转了；
 - 差额解释：mzwrt 多出的 ~16 MiB ≈ OpenClash + AGH + 全家桶烤入。run#12 的等价能力在运行时：sing-box 15.6 MB apk 装进 114 MiB ubi 卷的自由空间，**镜像体积与代理功能解耦**——镜像小保引导兼容域，卷大保安装空间，两头占全。
 
+**附：run#11（65 MiB）为何比 mzwrt 大 36.75 MiB——定量分解**（53a9de4 配置 + 334 包 manifest 实证；单项为典型值估算，实测锚点 = sing-box apk 15.6 MB 与镜像总体积）：
+
+1. **代理栈「双核税」≈ 20 MiB**：run#11 的 PassWall 同时烤入 sing-box **和** xray-core（双核）+ v2ray-plugin + geoip/geosite 全套 ≈ 30+ MiB；mzwrt 单核 mihomo ≈ 10 MiB。PassWall 框架本身（0.9 MB）比 OpenClash（1.5 MB）还小——差距全在核的数量。单核拍板（findings §四#3 路径 c）正是对此的纠错。
+2. **服务全家桶 ≈ 25-30 MiB**：tailscale（单项冠军 ~12-15 MiB）/ frpc / transmission / aria2 / ksmbd / openvpn / collectd×8 / mwan3 / ddns / miniupnpd / sqm / adblock / ttyd / wol…共 22 个 luci-app、334 包。
+3. 对账：`65 ≈ 12(底座) + 31(双核栈) + 27(全家桶)`；`28.25 ≈ 12(底座) + 10(单核) + 5(AGH)`。
+4. 若当年 run#11 只烤「PassWall + sing-box 单核」不装全家桶，体积即落 mzwrt 量级——mzwrt 无黑魔法，天生「单核 + 精选」而已；run#12 把两刀砍到底（12.25 MiB）并把代理整层移到运行时。
+
 ## 三、路线逐项对照
 
 | 维度 | mzwrt 25.12 | run#12 自编译 |
