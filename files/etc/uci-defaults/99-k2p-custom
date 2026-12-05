@@ -5,6 +5,7 @@
 #   3) 默认 LAN IP 改为 192.168.2.254（沿用本机历史管理地址）
 #   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频）
 #   5) NTP 上游切国内（阿里 x3 + 腾讯，2026-12-02 实测 RTT 23–40ms）
+#   6) miniupnpd（UPnP）默认启用（2026-12-05 拍板；.config 已含 luci-app-upnp）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -69,5 +70,21 @@ for _n in ntp.aliyun.com ntp1.aliyun.com ntp2.aliyun.com time1.cloud.tencent.com
     uci add_list system.ntp.server="$_n"
 done
 logger -t 99-k2p-custom "NTP 上游已切国内（阿里 x3 + 腾讯）"
+
+# 6) miniupnpd（UPnP IGD / NAT-PMP）默认启用（2026-12-05 用户拍板）
+#    - 包已进固件（.config: luci-app-upnp=y，miniupnpd-nftables 自动依赖），
+#      但出厂 upnpd 服务为关闭态 + init 未注册 rc.d 链接——重刷固件后 UPnP
+#      不自启，需手动 LuCI 启用（2026-12-05 K2P 主路由窗口期实机复现）。
+#    - 预置做两件事：config.enabled=1 + init enable；perm_rule 出厂默认
+#      （高位端口放行 + 默认拒绝）保持不动，uuid 由包自动生成。
+#    - 场景：家庭网游戏机 / P2P 打洞需要 UPnP；仅影响 WAN 侧入站映射；
+#      阶段 C/D 若 K2P 角色变化（退场/转 AP）再评估是否保留。
+if [ -f /etc/config/upnpd ]; then
+    uci -q set upnpd.config.enabled='1'
+    /etc/init.d/miniupnpd enable
+    logger -t 99-k2p-custom "miniupnpd 已默认启用（UPnP IGD + NAT-PMP）"
+else
+    logger -t 99-k2p-custom "警告: /etc/config/upnpd 不存在，跳过 UPnP 预置"
+fi
 
 exit 0
