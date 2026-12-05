@@ -93,6 +93,7 @@ mtd write fip $loadaddr $filesize
 | `mt7981-…fip-fit.bin` | fip-fit（**改名隐退**，Phase 2 才用） | `2821db8d` |
 | `mt7981_cmcc_rax3000m-bl2.bin` | **bl-mt798x master 自构建 bl2**（238,432B，ATF BL2 含 DDR4 训练参数；与原厂 preloader 不同源，实机训练需 TTL 实测） | `59414d69` |
 | `mt7981_cmcc_rax3000m-fip-fixed-parts.bin` | **bl-mt798x master 自构建 fip**（756,465B，U-Boot 2023.07 + mainline FIT + webui；与上者成对，NMBM 同血统配对） | `c30c0494` |
+| `programmer-fip-part-2mib-padded.bin` | **编程器专用**：官方 FIP + 0xFF 补齐至恰好 2MiB（fip 分区整镜像，写物理偏移 0x380000；⚠️ 不可走 TFTP） | `5c4aeeaf` |
 
 TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0.0.0.0:69，root 即 tftp-root；后台命令 2 小时会被强杀，用时现启）。PC 侧 `192.168.1.254` secondary 已补回（ifIndex 18）。
 
@@ -100,7 +101,7 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 
 | 现象 | 处置 |
 |---|---|
-| 串口完全无输出 | 对调 TX/RX → 查 GND/COM/波特率 → 仍无 = BL2 层挂，转 SOP8 |
+| 串口完全无输出 | 对调 TX/RX → 查 GND/COM/波特率 → 仍无 = BL2 层挂，转 SOP8 编程器路线（§十） |
 | 乱码 | 波特率/地线/接线松动 |
 | TFTP 超时 | PC 防火墙放行 UDP 69（node.exe）；确认网线在 RAX LAN 口；确认 1.254 在位 |
 | `mtd` 命令不存在 | 停手，截图串口输出给指挥端 |
@@ -121,3 +122,90 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 - workflow：`.github/workflows/uboot.yml`（手动触发，ubuntu-24.04 + gcc-aarch64-linux-gnu）
 - **产物 zip 大小假象教训**：artifact zip ≈462KB 是「fip 739K + bl2 233K 压缩合计」，并非产物残缺——run#1/#2 曾因此被误判假成功；判定真伪看 **Build 步骤日志的 `fip size:` 行与 sha256**（本例 fip 756,465B + 门禁 [600KB, 2MB] 通过 + 两次构建哈希确定性一致）
 - build.sh 对前置失败 exit 0 静默放行的上游缺陷已用产物校验兜底（workflow f221115）
+
+## 十、SOP8 编程器路线（CH341A SPI 模式：数据层终审与物理恢复）
+
+> 与 TTL 互补不替代：TTL 回答「引导到哪一步挂」（行为层），编程器回答「芯片上到底是什么字节」（数据层）
+> 并提供不依赖任何引导链的物理恢复。同一块 CH341A 多功能板通常 UART/SPI 双模式；若板子只有
+> UART 排针，需另购带 SPI 座的版本。
+
+### 10.1 硬件现实（SPI-NAND ≠ SPI-NOR，三个坑先认清）
+
+- 芯片 = 128MiB **SPI-NAND**（XTX XT26G01 类，WSON8 封装，以丝印为准）——指令集与
+  Winbond W25N01GV 同族（JEDEC SPI-NAND 标准），8 脚引脚布局与 SPI NOR 兼容
+  （1=CS / 2=DO / 3=WP / 4=GND / 5=DI / 6=CLK / 7=HOLD / 8=VCC），CH341A SPI 座直插可用
+- **上位机软件**：flashrom 主线无 SPI-NAND 支持（别浪费时间）→ 用 **NeoProgrammer**
+  （选 W25N01GV 型号即可驱动 XT26G01，先 Read ID 确认识别）；AsProgrammer 部分支持作备选
+- **SOP8 测试夹对 WSON8 平贴焊盘夹持不稳**（无鸥翼引脚）：夹子垂直压紧试读 → 不稳焊
+  4-6 根细线 → 热风取芯片到转接板（最后手段）
+- **在路读取**：整机拔电（非仅关开关）→ SoC 引脚高阻，CH341A 独占总线通常可行；
+  **读两遍 sha256 必须一致**才可信（不一致 = 接触/供电问题；CH341A 板载 3.3V LDO 偏弱，
+  万用表量 VCC 稳定性，不稳外接 3.3V）
+- 写前整片报错 → 用工具「解除块保护」（清 SPI-NAND Block Lock 寄存器）再试
+- 速度预期（CH341A SPI ≈2MHz）：整片读 ≈1-2h；fip 分区（2MiB）擦写 ≈10 分钟；整片写 ≈2-6h
+
+### 10.2 物理布局与出厂指纹（2024-01 全片备份考古 + OpenWrt main dtso 双重确认，2026-12-05 定案）
+
+分区表权威来源：`openwrt/main target/linux/mediatek/dts/mt7981b-cmcc-rax3000m-nand.dtso`
+（fixed-partitions）；边界已用备份签名实证（FIP 魔数 `01 00 64 aa 78 56 34 12` 恰在
+0x380000，UBI# EC 头恰在 0x580000）：
+
+| 偏移 | 大小 | 分区 | 出厂态切片指纹（考古实测） |
+|---|---|---|---|
+| 0x000000 | 1MiB | bl2 | 切片 `b91e55d4…`（前 230,232B = OpenWrt 官方 preloader `b7e19b2c` ✓，尾部另有 ~8KB 出厂数据，IR 教训#7） |
+| 0x100000 | 512KiB | u-boot-env | 出厂无明文 `baudrate=`（空/嵌入式） |
+| 0x180000 | 2MiB | **factory（WiFi eeprom + MAC）** | MAC 连续四段 `c8:75:f4:5c:e9:f1..f4` ✓ —— **全片唯一不可再生数据，任何操作不得触碰此区**（全片恢复除外，来源=备份） |
+| 0x380000 | 2MiB | fip | 切片 `a75f4bfb…` = **CMCC 出厂 fip**（≠ OpenWrt 官方 `a519e353`） |
+| 0x580000 | 114MiB | ubi | run#11 65MB fit 卷（数据层完好） |
+| 0x7780000 | 8.5MiB | 尾部保留（MTK BMT 池） | 出厂即有 10,810B 数据（BMT 表） |
+
+- 整片出厂备份：`01_full-flash-backup/mtd0_spi0.0.bin.gz`（gz `e27567f2…`），解压 128MiB
+  sha256 = **`710300c83ccde05d6865cdec8454e299ab0e80f198d9c0f5d4ae5db56796b315`**
+  （/tmp/mtd0.bin 为解压副本，**易失**——操作日前先 `gunzip -kc … > 工作副本` 并复核哈希）
+- 编程器弹药已预生成：tftp-root `programmer-fip-part-2mib-padded.bin`（官方 FIP + 0xFF
+  补齐至恰好 2MiB = 2,097,152B，sha256 `5c4aeeaf…`）——免现场拼装，写完读回对它哈希即可
+
+### 10.3 操作阶梯（不要第一步就全片写！）
+
+**Step A：只读对账（零风险，必做）**
+整片读两遍（哈希一致才可信）→ 逐区与上表比对。「排除 bl2/fip 故障」的精确语义就是这个矩阵：
+
+| Step A 结果 | 结论 |
+|---|---|
+| bl2 区 [0,0x100000) 读出 = 备份切片 `b91e55d4…` | bl2 数据层清白（自出厂未变，与 12-05 SSH 回读 `b7e19b2c` 互证） |
+| fip 区前 251,452B = fip-fit 文件逐字节（尾部全 FF） | fip 写入完整 → 挂死是 fip-fit **语义 bug**（IR L1 实锤，非数据损坏） |
+| fip 区 ≠ fip-fit 文件 | 写入当时损坏 → 数据层实锤，Step B 即修 |
+| bl2 / factory 区与备份不符（意外） | 出厂数据损坏，直接跳 Step C |
+| fip 区 16 块（2MiB/128KiB）全部可读无坏块 | Step B 原址写安全的物理前提 |
+
+**Step B：只写 fip 分区（手术刀，~10 分钟）——主救援动作**
+- 只对物理偏移 [0x380000, 0x580000) 执行：擦除 16 块 → 写
+  `programmer-fip-part-2mib-padded.bin` → 读回 sha = `5c4aeeaf…`
+- **不碰 bl2 / factory / env**；上电 = `stock BL2 + 官方 FIP + run#11 卷`（12-04~05 验证过的
+  组合）→ **run#11 直接复活**，验收同 §六（DHCP 192.168.3.x → SSH）
+- 工具不支持「按偏移区域擦写」时 → 退 Step C（有全片备份在手，整片线性写是最笨但最稳路径，
+  只是时间成本）
+- 写后同样执行 §六 冷启动铁律（拔电重插）
+
+**Step C：全片恢复出厂（Step B 后仍挂才做，~3-6h）**
+- 整片擦除 → **线性写** mtd0.bin（含尾部 BMT 池；⚠️ 工具若「跳坏块」写会全盘错位——必须
+  线性整片写/不检查坏块标记模式，出厂坏块位置原样写回，OOB 工厂标记芯片自动保留）→
+  读回整片 sha = `710300c8…` → 上电
+- 恢复后 = **CMCC 出厂系统**（原厂固件，不是 run#11）——出厂 webui/系统全部可用，
+  从那里重刷 run#12 走正常路线
+- ⚠️ 写回时报某块 program/verify 失败 = 2024-01 后新增坏块 → 停手记录块号，改回 Step B
+  或换芯片（热风 + 新 XT26G01，重写全片）
+- 全片恢复后**仍挂** → 软件层全排除 = 硬件层故障（DRAM init / 供电 / 芯片老化），下一站
+  示波器/换板——这是「排除法」的终点
+
+### 10.4 路线选择决策树
+
+```
+CH341A 到货
+├─ 找得到 UART 焊盘 → TTL 优先（§二~§六：先诊断挂点，再救）
+├─ UART 焊盘找不到/不想焊 → SOP8 编程器 Step A（只读对账，兼诊断价值）
+│   ├─ fip 数据损坏 → Step B → run#11 复活 ✓
+│   ├─ fip 数据完好（语义 bug 实锤）→ Step B（写官方 FIP 换血）→ run#11 复活 ✓
+│   └─ Step B 后仍挂 → TTL 补接（挂点诊断）→ 仍无解 → Step C 全片 → 出厂系统
+│       └─ 出厂系统仍挂 → 硬件层，换板/示波器
+```
