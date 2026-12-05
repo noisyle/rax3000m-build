@@ -143,6 +143,13 @@ jobs:
           grep -q '^CONFIG_PACKAGE_v2ray-geoip=m' .config \
             || { echo '::error::v2ray-geoip 不是 =m：geo 数据随 artifact 发布（=y 会把 ~15MB 数据烤进瘦镜像）'; exit 1; }
           echo 'OK: v2ray-geoip =m（artifact 路径）'
+          # 2026-12-06 增补：主路由身份烤入项（对比文档 §六 四问拍板）
+          grep -q '^CONFIG_PACKAGE_ddns-scripts=y' .config \
+            || { echo '::error::ddns-scripts 丢失：主路由身份烤入项（DDNS 远程生命线，重刷丢失=失联窗口）'; exit 1; }
+          echo 'OK: ddns-scripts 已选（主路由烤入）'
+          grep -q '^CONFIG_PACKAGE_miniupnpd-nftables=y' .config \
+            || { echo '::error::miniupnpd-nftables 丢失：主路由身份烤入项（烤入≠运行，99-custom 默认关）'; exit 1; }
+          echo 'OK: miniupnpd-nftables 已选（主路由烤入，默认关）'
 
       - name: Download sources
         working-directory: openwrt

@@ -81,4 +81,11 @@ logger -t 99-rax3000m-custom "无线已默认开启（radio+SSID）"
 uci -q delete dropbear.main.DirectInterface
 uci -q delete dropbear.main._direct
 
+# 6) miniupnpd 烤入但默认关（2026-12-06 烤入纪律：攻击面启用后才存在）
+#    UPnP 是 NAT 打洞服务，家庭网默认不常开；Phase D 确认有 NAT 需求时
+#    在 LuCI「服务→通用即插即用」开启（或 uci set upnp.config.enabled='1'）。
+#    config 段若被 defconfig 缺省则由本行显式落 enabled=0，双保险。
+uci -q set upnp.config.enabled='0'
+/etc/init.d/miniupnpd disable 2>/dev/null
+
 exit 0
