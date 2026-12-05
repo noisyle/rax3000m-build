@@ -91,6 +91,8 @@ mtd write fip $loadaddr $filesize
 | `openwrt-…nand-ddr4-preloader.bin` | 官方 preloader（备用） | `50aa4a8c` |
 | `openwrt-…initramfs-recovery.itb` | mzwrt recovery（官方链可引导，备用活系统） | — |
 | `mt7981-…fip-fit.bin` | fip-fit（**改名隐退**，Phase 2 才用） | `2821db8d` |
+| `mt7981_cmcc_rax3000m-bl2.bin` | **bl-mt798x master 自构建 bl2**（238,432B，ATF BL2 含 DDR4 训练参数；与原厂 preloader 不同源，实机训练需 TTL 实测） | `59414d69` |
+| `mt7981_cmcc_rax3000m-fip-fixed-parts.bin` | **bl-mt798x master 自构建 fip**（756,465B，U-Boot 2023.07 + mainline FIT + webui；与上者成对，NMBM 同血统配对） | `c30c0494` |
 
 TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0.0.0.0:69，root 即 tftp-root；后台命令 2 小时会被强杀，用时现启）。PC 侧 `192.168.1.254` secondary 已补回（ifIndex 18）。
 
@@ -106,7 +108,16 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 
 ## 九、Phase 2（救回后，按用户既定优先级）
 
-1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）
+1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）——**CI 已就绪**（build.yml 瘦镜像路线 + passwall artifact + 体积门禁）
 2. 瘦镜像刷入（经 run#11 sysupgrade 或 TFTP recovery）
-3. **瘦卷到位后**才把 fip 换回 fip-fit（≤28MB 卷读取已实证安全；22.56/28.25MiB 均正常）——从串口 `mtkupgrade fip` 或软通道 fw_setenv + **冷启动验证**
+3. **瘦卷到位后**才把 fip 换回 fip-fit 家族（≤28MB 卷读取已实证安全）——两种选择：
+   a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套 + **大卷挂死疑似已修**（离线证据：FIT 命令集齐全；实测定论需 TTL/刷写后观察）；bl2+fip **必须成对刷**（NMBM 同血统）
+   b. 旧 fip-fit（`mt7981-…fip-fit.bin`）：保守选项，无修复
+   刷写通道：TTL `mtkupgrade bl2/fip` 或官方链软通道（fw_setenv 注入 + **冷启动验证铁律**）
 4. webui 刷写通道回归 → 后续迭代零引导风险
+
+### Phase 2 附录：uboot 自构建流水线（2026-12-05 建成）
+
+- workflow：`.github/workflows/uboot.yml`（手动触发，ubuntu-24.04 + gcc-aarch64-linux-gnu）
+- **产物 zip 大小假象教训**：artifact zip ≈462KB 是「fip 739K + bl2 233K 压缩合计」，并非产物残缺——run#1/#2 曾因此被误判假成功；判定真伪看 **Build 步骤日志的 `fip size:` 行与 sha256**（本例 fip 756,465B + 门禁 [600KB, 2MB] 通过 + 两次构建哈希确定性一致）
+- build.sh 对前置失败 exit 0 静默放行的上游缺陷已用产物校验兜底（workflow f221115）
