@@ -44,13 +44,14 @@
 |---|---|---|
 | 底座 | OpenWrt 25.12.6 / 内核 6.12.112 / apk 体系 | **完全相同**（同族兄弟，底座无差异） |
 | 代理栈 | OpenClash（mihomo 核，支持 vmess/vless）+ AGH 烤入 | PassWall + sing-box 1.13.21 运行时装（拍板：findings §四#3 路径 c，VLESS+Reality 实机验证） |
+| ⬝ 烤入机制注 | 「烤入」=构建时编进只读 squashfs（/rom 层），刷入即有、非首启下载——实证：README §二 108 行「OpenClash 已预装」+ 实跑 0.48.002+Meta 内核直接可用 + 16 MiB 体积差额 + 作者「详见固件内 openclash-tuning.txt」原话；会自动下载的只有订阅/内核更新/过滤规则等运行时数据。代价：版本锁死构建时（升级=重刷）、卸载 overlay 白痕不回血（21.02 时代踩坑实证） | 把「最常变的」（代理内核）放运行时：「apk upgrade sing-box」独立升级；卸载真释放；代价=一次安装动作（9 件离线弹药 1 分钟搞定） |
 | 调优 | 预调即用（flow_offloading + BBR、openclash-tuning、自定义 regdb） | 官方默认 + 自有 overlay（dnsmasq 时序护栏、LAN 3.1、geo jsdelivr 预置）；BBR/tproxy kmod 已烤入 |
 | 维护 | 作者周更（最新版 12-05 当天发布，持续活跃） | 自己（CI 全自动：改 `.config` 即重编，~1 小时出片） |
 | 信任链 | 三方成品（作者构建，无逐包清单审计手段） | 自研（`.config` 全显式 + CI 防呆集 + 体积门禁 + 产物哈希对账） |
 | 可复现 | release 快照，不可复现 | 仓库即流水线（全功能版回切 53a9de4 即得） |
 | 默认 LAN | 192.168.10.1（需改） | 192.168.3.1（对齐网段规划） |
 | 引导链中立性 | itb 含 `config-1`/bootconf，官方链可引导（findings 实证） | 官方源码直出，同性质（run#11 官方链实跑为证） |
-| 短板 | 纯净度/定制深度受限；上游核更新滞后一拍 | AGH/OpenClash 不内置（真需要可运行时装）；维护责任在自己 |
+| 短板 | 纯净度/定制深度受限；上游核更新滞后一拍 | AGH/OpenClash 不内置（真需要可运行时装）；维护责任在自己。**AGH 无官方源包**——需手动装 GitHub release 二进制，或 `adblock`+dnsmasq 轻量替代（run#12 已知 gap，待需求出现再决策） |
 
 ## 四、战略结论
 
