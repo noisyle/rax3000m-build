@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'bl-mt798x 分支/commit（默认 master）'
+        description: 'bl-mt798x 分支/tag（默认 master；构建产物名随 ref 记录在 artifact）'
         required: false
         default: 'master'
 
@@ -32,30 +32,52 @@ jobs:
           sudo apt-get install -y build-essential gcc-aarch64-linux-gnu \
             python3 python3-dev bison flex bc libncurses-dev libssl-dev \
             swig device-tree-compiler cpio
+          # 显式验证（build.sh 对前置缺失是 exit 0 静默放行——run#1 假成功教训，
+          # 36s "success" + 462KB 空壳 artifact；这里缺一即红）
+          echo "aarch64 gcc: $(command -v aarch64-linux-gnu-gcc)"
+          aarch64-linux-gnu-gcc --version | head -1
+          python3 --version
+          command -v aarch64-linux-gnu-gcc >/dev/null || { echo '::error::交叉工具链未就绪'; exit 1; }
 
       - name: Clone bl-mt798x (with submodules)
         run: |
-          git clone --recursive --depth 1 \
+          git clone --recursive --depth 1 --shallow-submodules \
+            --branch "${{ github.event.inputs.ref }}" \
             https://github.com/hanwckf/bl-mt798x.git bl-mt798x
           cd bl-mt798x
-          git fetch --depth 1 origin "${{ github.event.inputs.ref }}" || true
-          git checkout "${{ github.event.inputs.ref }}" 2>/dev/null || true
           git submodule update --init --recursive
+          # 子模块必须真实就位（build.sh 的 make -C 子模块目录对空目录会静默失败）
+          git submodule status
+          test -d atf-20240117-bacca82a8/configs || { echo '::error::ATF 子模块未检出'; exit 1; }
+          test -d uboot-mtk-20230718-09eda825/configs || { echo '::error::U-Boot 子模块未检出'; exit 1; }
           echo "=== 构建配置预览 ==="
-          ls atf-*/configs/ | grep -i rax3000m || true
-          ls uboot-*/configs/ | grep -i rax3000m || true
+          ls atf-20240117-bacca82a8/configs/ | grep -i rax3000m || true
+          ls uboot-mtk-20230718-09eda825/configs/ | grep -i rax3000m || true
 
       # 与本地使用方式一致：SOC=mt7981 BOARD=cmcc_rax3000m（SPI-NAND 版）；
-      # FIXED_MTDPARTS 默认 1（fixed mtdparts 编入，运行时 env 的 mtdparts 不生效，
-      # 分区表固定 bl2/env/factory/fip/ubi —— 与现役布局一致，IR 文档 §一）。
-      # 产物：output/mt7981_cmcc_rax3000m-fip-fixed-parts.bin（bl2.img 仅当 ATF
-      # config 开 ALL_NO_SEC_BOOT 才产出；cmcc_rax3000m 通常配原厂 preloader 使用）。
+      # FIXED_MTDPARTS 默认 1（fixed mtdparts 编入，分区表固定 bl2/env/factory/fip/ubi）。
+      # ⚠️ run#1 教训：build.sh 对「python3/交叉gcc 缺失」等前置失败是 exit 0 静默
+      # 放行（36s 绿灯假成功 + 空壳 artifact）；且其内部防御模式 `[ ] && {}` 与
+      # set -e 不兼容（正常路径也会误红）——不能用 sh -e，防线放产物校验：
+      # 前置早退 → output 缺失/大小异常 → 下面必红。
+      # 产物校验：fip 参照 release 20241115 = 754,817B，设 [600KB, 2MB] 合理区间 +
+      # sha256 存档；cmcc_rax3000m 的 ATF config 不开 ALL_NO_SEC_BOOT → 无 bl2.img
+      # 产出（bl2 用原厂 preloader，与 release 口径一致）。
       - name: Build (SOC=mt7981 BOARD=cmcc_rax3000m)
         working-directory: bl-mt798x
         run: |
-          SOC=mt7981 BOARD=cmcc_rax3000m ./build.sh
+          env SOC=mt7981 BOARD=cmcc_rax3000m ./build.sh
           echo "=== 产物 ==="
           ls -lh output/
+          FIP=output/mt7981_cmcc_rax3000m-fip-fixed-parts.bin
+          test -f "$FIP" || { echo '::error::预期产物不存在（build.sh 静默失败？）'; exit 1; }
+          SZ=$(stat -c%s "$FIP")
+          echo "fip size: $SZ bytes"
+          if [ "$SZ" -lt 600000 ] || [ "$SZ" -gt 2000000 ]; then
+            echo "::error::fip 大小 $SZ B 超出合理区间 [600KB, 2MB]（release 参照 754,817B），构建疑似不完整"
+            exit 1
+          fi
+          sha256sum output/*.bin
 
       - name: Upload uboot artifact
         uses: actions/upload-artifact@v4
