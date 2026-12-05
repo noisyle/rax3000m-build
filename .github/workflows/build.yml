@@ -132,6 +132,11 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
             || { echo '::error::kmod-tcp-bbr 丢失：BBR 必须用 kmod 包启用（裸内核符号会被 defconfig 丢弃），检查包名拼写'; exit 1; }
           echo 'OK: kmod-tcp-bbr（BBR 内核模块）'
+          grep -q '^CONFIG_PACKAGE_ip-tiny=y' .config \
+            || { echo '::error::ip-tiny 丢失：CLI 精简段（ip-full→ip-tiny，K2P run#8 经验）未生效'; exit 1; }
+          grep -q '^CONFIG_PACKAGE_ip-full=y' .config \
+            && { echo '::error::ip-full 被回填 =y：与 ip-tiny 冲突（检查 DEFAULT 注入与 not set 写法）'; exit 1; } || true
+          echo 'OK: ip-tiny（ip-full→ip-tiny 精简生效）'
           grep -q '^CONFIG_PACKAGE_luci-app-passwall=m' .config \
             || { echo '::error::luci-app-passwall 不是 =m：瘦镜像路线必须 =m（只编 .apk 不进镜像）；=y 会撑爆镜像，未选中则 artifact 断供'; exit 1; }
           echo 'OK: luci-app-passwall =m（artifact 路径）'
