@@ -1,6 +1,8 @@
 #!/bin/sh
 # 首次启动（firstboot）执行一次后自删。作用：
-#   1) LAN IP 预置为 192.168.2.1（OpenWrt 25.12 默认是 192.168.10.1，与现网不一致）
+#   1) LAN IP 预置为 192.168.3.1（2026-12-05 定编：3.0/24 独立网段——二级路由调试
+#      及未来主路由态均与 K2P 主路由 2.0/24 错开；run #11 曾预置 2.1 与 K2P 同段，
+#      实机验证期间双网段并存的广播歧义干扰调试）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
 #   3) 时区预置 Asia/Shanghai；NTP 交给 chrony（停用 busybox sysntpd，避免双客户端抢时钟）
 #   4) 默认开启无线（config_generate 出厂 radio 与 SSID 两层 disabled=1）
@@ -17,8 +19,14 @@
 #     （package/base-files/Makefile: FeedSourcesAppendAPK -> 该路径）。
 #     同目录的 customfeeds.list 是空模板（供自定义 feed），不改。
 
-# 1) LAN IP = 192.168.2.1
-uci set network.lan.ipaddr='192.168.2.1'
+# 1) LAN IP = 192.168.3.1
+#    注意必须同时写 netmask：25.12 的 config_generate 生成的默认是 CIDR 内联
+#    形式（ipaddr '192.168.10.1/24'，无独立 netmask 选项）；用纯 IP 覆盖会把
+#    /24 前缀冲掉，netifd 对无前缀地址默认 /32 -> dnsmasq 的 dhcp-range 报
+#    "network (192.168.3.1/32) too small" -> DHCP 服务静默失效。
+#    （2026-12-05 run#11 实机踩坑，见 flash 文档 §八）
+uci set network.lan.ipaddr='192.168.3.1'
+uci set network.lan.netmask='255.255.255.0'
 
 # 2) apk 源 -> 清华镜像
 #    官方: https://downloads.openwrt.org/releases/25.12.6/...
