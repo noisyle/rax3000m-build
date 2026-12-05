@@ -102,7 +102,27 @@ mipsel），换核无解，RAX 才是性能正解（呼应 run#12 主路线）�
 base-files）。运行时层按名升级自由操作。一句话：**/rom = 固件指纹（CI 可复现），overlay = 用户自由
 （apk 全权管理）**。
 
-## 五、战略结论
+## 五、烤入决策框架与 ddns/upnp 案例（2026-12-06 补充）
+
+**烤入四问**：①是不是设备身份必需（角色）？②变更频率月级以下？③首启/断网场景需要？④sysupgrade
+丢失代价大不大？——①④是硬指标，②③软指标；全过 → 烤入；挂 ②或④ → 运行时。
+
+**ddns-scripts**：①Phase D 后必需（noisyle.3322.org 主路由远程生命线，自 K2P 迁入）②月级 ③否
+④**高**（重刷后包失+hostname 停更=远程失联窗口，而 DDNS 正是找回凭据）→ Phase D 固件烤入 ✓，当前
+run#12 不放（角色不符）。
+
+**miniupnpd**：①看家庭 NAT 场景（K2P 现为 4 条静态转发，UPnP 需求待确认）②月级 ③否 ④中 →
+烤入与否随角色定；**烤入≠自动运行**——uci-defaults 默认关，UPnP 攻击面启用后才存在。
+
+**体积账**：ddns-scripts+luci-app-ddns+miniupnpd-nftables+curl+libopenssl3 ≈ +1.5~2 MiB squashfs
+（run#12 无 openssl 链，TLS 走 mbedtls；ddns 依赖 curl 故连带 openssl）。四包均在官方 feed
+（run#11 manifest 实证）——纯架构选择题，非被迫选择题。
+
+**时机建议（Phase D 两步走）**：交接当天 `apk add` 三包+配置自 K2P 备份迁移（应急路径，清华源可达）
+→ 跑通后出 run#13 主路由版烤入定型（正式路径）。此后任何重刷 DDNS/UPnP 自动回归，消除「重刷后远程
+失联」暗坑。原则：**主路由身份确立之日，即烤入集扩充之时**；固件管程序、overlay 管配置。
+
+## 六、战略结论
 
 1. **自编译主路线不动**——run#12 已通过全部验收（体积/manifest 红线/哈希对账），等 TTL 救援上线。
 2. **mzwrt 的三个新定位**（不白比）：
