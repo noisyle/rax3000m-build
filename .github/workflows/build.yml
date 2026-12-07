@@ -1,9 +1,44 @@
-name: Build RAX3000M NAND
+name: Build RAX3000M NAND (Flash-NAND kit)
+
+# ============================================================================
+# 2026-12-07 重构：产物形态对齐 mzwrt Flash-NAND 三件套（瘦镜像路线不变）
+#
+# 参考实现：mzwrt/mzwrt-25-12 的 .github/workflows/rax3000m-openwrt.yml。
+# 采纳项：concurrency 防并发、runner 清盘（磁盘保险）、dl <1KB 残件清理、
+#   「收集 curated 产物目录 + 存在性校验」三步法。
+# 不采纳项（理由）：
+#   - 改名 openwrt→MzWrt：文件名 = tftp-root 弹药牌 / uboot 菜单取货牌，不可改；
+#   - GitHub Release 发布：与 uboot.yml 同口径，只发 artifact（不公开分发固件）；
+#   - /mnt 大盘工作区与 config 独立仓库：单仓库单设备，复杂度不值；
+#   - DCW 黑名单二次 defconfig：本 .config 全显式锁定 + 防呆 grep 已覆盖。
+#
+# 瘦镜像铁律（run #12/#13，.config 头注详证）：
+#   - sysupgrade ≤28MB（fip-fit 大卷挂死线：22.56/28.25MiB 实证安全，48/65MB 挂死）；
+#   - PassWall 全家 =m：只编 .apk 不进镜像，随 passwall-apk artifact 运行时安装。
+#
+# Flash-NAND kit 产物形态（对号入座 mzwrt Flash-NAND 刷机四步）：
+#   ① preloader（bl2.html）→ kit 的 nand-ddr4-preloader.bin（本机 DDR4）
+#   ② uboot（uboot.html）→ 不在本 kit：独立流水线 uboot.yml（bl-mt798x web uboot）
+#      / 现役 fip-fit（2821db8d）
+#   ③ recovery → kit 的 initramfs-recovery.itb（默认必产出，见 Verify 注）
+#   ④ sysupgrade → kit 的 squashfs-sysupgrade.itb（两段式：recovery 系统内刷，
+#      直刷 = 无 overlay，12-05 救援实证）
+#   附：nand-ddr4-bl31-uboot.fip = OpenWrt 官方链 fip（BMT），非现役 fip-fit。
+# ============================================================================
 
 on:
   workflow_dispatch:          # 手动触发：仓库 Actions 标签页 → Run workflow
   # schedule:                  # 如需每周自动编译，取消下面两行注释
   #   - cron: "0 18 * * 5"    # UTC 周五 18:00 = 北京时间周六 02:00（60 天无活动会自动停用）
+
+# 防 并发构建互相踩（mzwrt 同款）：同分支再点一次 Run 会取消上一次
+concurrency:
+  group: build-rax3000m-nand-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  TZ: Asia/Shanghai
 
 jobs:
   build:
@@ -13,6 +48,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # mzwrt 同款清盘：runner 预装大件（dotnet/android/ghc/CodeQL）回收 ~10GB+
+      # 磁盘。历史 12 runs 未触顶（瘦镜像体量小），此项为对冲上游源码/依赖逐年
+      # 膨胀的纯保险，1 分钟内完成。
+      - name: Free disk space
+        run: |
+          sudo swapoff -a || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup || true
+          sudo apt-get clean || true
+          df -h /
 
       # 依赖清单依据 openwrt v25.12.6 官方 README（binutils bzip2 diff find flex
       # gawk gcc getopt grep install libc-dev libz-dev make4.1+ perl python3.7+
@@ -82,7 +128,7 @@ jobs:
       # 把仓库根 files/ 目录烤进 rootfs（OpenWrt 用 $(TOPDIR)/files 自动包含）：
       # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
       #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
-      # 预置内容（2026-11-29 增补后共三份）：
+      # 预置内容（run #12 增补 rc.local 后共四份）：
       #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.3.1/24
       #     （2026-12-05 定编）、apk 源切清华 + 过滤 passwall feed 行（25.12 默认
       #     apk，源文件是 /etc/apk/repositories.d/distfeeds.list）、时区、
@@ -91,7 +137,10 @@ jobs:
       #     jsdelivr CDN + 每日自动更新（zz- 保证字典序在 PassWall 自带的
       #     luci-app-passwall uci-defaults 之后，否则其默认配置骨架不会生成）；
       #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + cake qdisc
-      #     （/etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）。
+      #     （/etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）；
+      #   files/etc/rc.local —— dnsmasq/network 时序护栏（等 br-lan 就绪后重启
+      #     dnsmasq 一次）+ PassWall geo 更新源幂等预置（适配「后装包」场景，
+      #     uci-defaults 路线在瘦镜像下失效：首启时 passwall 不存在）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
@@ -112,6 +161,11 @@ jobs:
       #   5) kmod-tcp-bbr——裸内核符号会被 defconfig 静默丢弃，必须 kmod 包；
       #   6) luci-app-passwall=m / v2ray-geoip=m——artifact 路径保证：=y 会撑爆
       #      瘦镜像，丢失（未选中）则 passwall .apk 不产出。
+      # 2026-12-06 增补：主路由身份烤入项（对比文档 §六 四问拍板）ddns/upnp。
+      # 2026-12-07 增补（kit 重构）：TARGET_ROOTFS_INITRAMFS——Flash-NAND kit 的
+      #   recovery 件（initramfs-recovery.itb）产出前提。mediatek 因 USES_INITRAMFS
+      #   默认 =y（源码 config/Config-images.in），无需在 .config 显式写；此项把
+      #   「上游默认漂移 → recovery 缺件」从 3.5h 后的收集步提前到 1 分钟内暴露。
       - name: Verify target device
         working-directory: openwrt
         run: |
@@ -143,41 +197,105 @@ jobs:
           grep -q '^CONFIG_PACKAGE_v2ray-geoip=m' .config \
             || { echo '::error::v2ray-geoip 不是 =m：geo 数据随 artifact 发布（=y 会把 ~15MB 数据烤进瘦镜像）'; exit 1; }
           echo 'OK: v2ray-geoip =m（artifact 路径）'
-          # 2026-12-06 增补：主路由身份烤入项（对比文档 §六 四问拍板）
           grep -q '^CONFIG_PACKAGE_ddns-scripts=y' .config \
             || { echo '::error::ddns-scripts 丢失：主路由身份烤入项（DDNS 远程生命线，重刷丢失=失联窗口）'; exit 1; }
           echo 'OK: ddns-scripts 已选（主路由烤入）'
           grep -q '^CONFIG_PACKAGE_miniupnpd-nftables=y' .config \
             || { echo '::error::miniupnpd-nftables 丢失：主路由身份烤入项（烤入≠运行，99-custom 默认关）'; exit 1; }
           echo 'OK: miniupnpd-nftables 已选（主路由烤入，默认关）'
+          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config \
+            || { echo '::error::TARGET_ROOTFS_INITRAMFS 未生效：initramfs-recovery.itb（kit 的 recovery 件）不会产出。mediatek 默认 y，此项变红 = 上游默认漂移，需在 .config 显式补写'; exit 1; }
+          echo 'OK: TARGET_ROOTFS_INITRAMFS（recovery 件产出前提）'
 
       - name: Download sources
         working-directory: openwrt
-        run: make download -j8
+        run: |
+          make download -j8
+          # mzwrt 同款收尾：<1KB 残件清理。下载中断留下的残件若混过校验，
+          # 编译期才爆且难定位——直接清掉，OpenWrt 需要时会重新下载。
+          find dl -type f -size -1024c -print -delete || true
 
       - name: Compile
         working-directory: openwrt
         run: |
           make -j$(nproc) || make -j1 V=s
 
-      # 瘦镜像体积门禁（run #12 新增，findings §八 教训的构建侧落地）：
-      # sysupgrade.itb ≤28MB 是 fip-fit（web 版 uboot）读卷的安全线（22.56/28.25 MiB
-      # 实证安全，48/65MB 挂死）。预算 ~20MB：超 28MB 警告、超 29MB 直接失败——
-      # 防止依赖膨胀悄悄把镜像推回「fip-fit 无法引导」区间。
+      # ============================================================================
+      # Flash-NAND kit 收集（2026-12-07 kit 重构核心，参考 mzwrt「Prepare Firmware」
+      # 收集三步法：curated 目录 + 逐件存在性校验 + 空目录兜底报错）。
+      #
+      # 产物名 = filogic.mk 对 cmcc_rax3000m 的固定产物名（v25.12.6 源码定案）：
+      #   - nand-ddr4-preloader.bin / nand-ddr4-bl31-uboot.fip ← ARTIFACT 定义
+      #   - initramfs-recovery.itb ← KERNEL_INITRAMFS_SUFFIX（无条件产出）
+      #   - squashfs-sysupgrade.itb ← IMAGES 定义（镜像名不含 nand 段）
+      # 同时 = tftp-root 弹药牌同族命名 → kit 文件可对号入座，不改名。
+      # 本机 = NAND + DDR4/512MB（findings 实证），kit 只取 ddr4 两件；
+      # ddr3/emmc 变体留在 bin/targets 不随 kit 发布（刷错 DDR 变体不启动）。
+      # 现役 fip = fip-fit（2821db8d，uboot.yml 产物），kit 的 fip 是官方链件，
+      # 仅作官方链弹药归档——README 里明确警告勿顶替 fip-fit 牌。
+      # ============================================================================
+      - name: Collect Flash-NAND kit
+        run: |
+          OUT=openwrt/bin/targets/mediatek/filogic
+          KIT=flash-nand-kit
+          mkdir -p "$KIT"
+
+          FILES=(
+            openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-preloader.bin
+            openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb
+            openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
+            openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-bl31-uboot.fip
+          )
+          for f in "${FILES[@]}"; do
+            test -s "$OUT/$f" || { echo "::error::kit 缺件：$f 不存在或为空（对照 filogic.mk 产物名检查上游是否改名）"; ls -lah "$OUT"; exit 1; }
+            cp "$OUT/$f" "$KIT/"
+          done
+          echo 'OK: 三件套 + 官方链 fip 四件齐'
+
+          # 溯源件（归档原则：可刷镜像 + manifest + sha256sums + config.buildinfo；
+          # feeds.buildinfo 附带——记录钉死 feed 的实际 commit）。
+          for f in manifest sha256sums config.buildinfo feeds.buildinfo; do
+            test -e "$OUT/$f" || { echo "::error::溯源件缺失：$f"; exit 1; }
+            cp "$OUT/$f" "$KIT/"
+          done
+          echo 'OK: 溯源件四份齐'
+
+          # kit 自身指纹（先于 README 生成，避免自含；GNU sha256sum 格式）
+          ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
+
+          # README = 仓库内模板 + 构建信息头（模板可 review，workflow 不写长 heredoc）
+          {
+            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（OpenWrt v25.12.6，commit ${GITHUB_SHA:0:7}，$(date -u +%Y-%m-%d)）"
+            echo
+            cat .github/flash-nand-kit-README.md
+          } > "$KIT/README.md"
+
+          echo "=== kit 清单 ==="
+          ls -lah "$KIT"
+
+      # 瘦镜像体积门禁（run #12 新增，findings §八 教训的构建侧落地；2026-12-07
+      # 补 recovery 线）：
+      # - sysupgrade.itb ≤28MB 是 fip-fit（web 版 uboot）读卷的安全线（22.56/28.25
+      #   MiB 实证安全，48/65MB 挂死）。预算 ~20MB：超 28MB 警告、超 29MB 直接失败。
+      # - initramfs-recovery.itb 从 RAM 引导（512MB 实机）：22.56MiB（mzwrt 24.10）
+      #   实证可用、48MB 截断挂死——超 24MB 警告、超 30MB 失败（预算 ~11MB）。
       - name: Firmware size gate
         run: |
-          ITB=$(find openwrt/bin/targets/mediatek/filogic -name '*sysupgrade*.itb' | head -1)
-          [ -n "$ITB" ] || { echo '::error::找不到 sysupgrade.itb 产物'; exit 1; }
-          SZ=$(stat -c%s "$ITB")
-          MB=$((SZ / 1048576))
+          SYSCFG_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
+          REC_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb
+          SZ=$(stat -c%s "$SYSCFG_ITB"); MB=$((SZ / 1048576))
           echo "sysupgrade.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>28MB, fail>29MB (fip-fit 兼容线)"
-          if [ "$MB" -gt 29 ]; then echo "::error::镜像 ${MB}MB 超过 29MB 硬上限（fip-fit 无法引导大卷），检查 .config 是否混入大包"; exit 1; fi
-          if [ "$MB" -gt 28 ]; then echo "::warning::镜像 ${MB}MB 已超 28MB 安全线（fip-fit 边界），建议瘦身"; fi
+          if [ "$MB" -gt 29 ]; then echo "::error::sysupgrade ${MB}MB 超过 29MB 硬上限（fip-fit 无法引导大卷），检查 .config 是否混入大包"; exit 1; fi
+          if [ "$MB" -gt 28 ]; then echo "::warning::sysupgrade ${MB}MB 已超 28MB 安全线（fip-fit 边界），建议瘦身"; fi
+          SZ=$(stat -c%s "$REC_ITB"); MB=$((SZ / 1048576))
+          echo "initramfs-recovery.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>24MB, fail>30MB (RAM 装载预算，实证 22.6MB 可用 / 48MB 挂死)"
+          if [ "$MB" -gt 30 ]; then echo "::error::recovery ${MB}MB 超过 30MB 硬上限（RAM 装载截断风险）；检查是否误开大包烤入"; exit 1; fi
+          if [ "$MB" -gt 24 ]; then echo "::warning::recovery ${MB}MB 已超 24MB 警戒线（>22.6MiB 实证值向上逼近截断区）"; fi
 
       # PassWall .apk 收集（run #12 新增）：=m 包产物落在 bin/packages/<arch>/<feed>/
       # 目录（按 feed 名分目录）；官方 feed 里编出的 sing-box/geo 也一并收集——
       # 运行时安装清单（findings §6.2）：
-      #   scp passwall-apk/*.apk root@192.168.3.1:/tmp/
+      #   scp -O passwall-apk/*.apk root@192.168.3.1:/tmp/
       #   apk add ./passwall-apk 依赖件 && apk add ./luci-app-passwall-*.apk
       #   （核心 sing-box 官方源也可直接 apk add；geo 离线首装用 artifact 版）
       - name: Collect PassWall apks
@@ -190,12 +308,13 @@ jobs:
           ls -lh passwall-apk/
           [ -e passwall-apk/luci-app-passwall-*.apk ] || { echo '::error::luci-app-passwall .apk 未产出（passwall feed 失效或 =m 丢失）'; exit 1; }
 
-      - name: Upload firmware artifact
+      - name: Upload Flash-NAND kit artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rax3000m-nand
-          path: openwrt/bin/targets/mediatek/filogic/
+          name: rax3000m-flash-nand-kit
+          path: flash-nand-kit/
           retention-days: 90
+          if-no-files-found: error
 
       - name: Upload PassWall apk artifact
         uses: actions/upload-artifact@v4
@@ -203,3 +322,4 @@ jobs:
           name: passwall-apk
           path: passwall-apk/
           retention-days: 90
+          if-no-files-found: error

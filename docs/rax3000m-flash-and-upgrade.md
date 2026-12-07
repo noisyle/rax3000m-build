@@ -5,11 +5,19 @@
 
 ## 一、产物识别
 
-- 产物目录：`openwrt/bin/targets/mediatek/filogic/`
-- Actions artifact：`rax3000m-nand`（保留 90 天）
+- 产物目录：`openwrt/bin/targets/mediatek/filogic/`（构建原生）；workflow 收集为
+  curated kit 发布（2026-12-07 起，参考 mzwrt Flash-NAND 三件套形态）。
+- Actions artifact ×2（各保留 90 天）：
+  - `rax3000m-flash-nand-kit`：三件套（`nand-ddr4-preloader.bin` /
+    `initramfs-recovery.itb` / `squashfs-sysupgrade.itb`）+ 官方链 fip
+    （`nand-ddr4-bl31-uboot.fip`，非现役 fip-fit）+ 溯源件（manifest / sha256sums /
+    config.buildinfo / feeds.buildinfo）+ kit 指纹 + README（用途/取货牌对照）；
+  - `passwall-apk`：PassWall =m 运行时安装件。
+- kit 文件 → 刷机步骤映射与 TFTP 取货牌对照：见 artifact 内 `README.md`
+  （仓库模板 `.github/flash-nand-kit-README.md`）。
 - 刷机前确认镜像名含 `cmcc_rax3000m` 且为 `squashfs-sysupgrade` 类型；
-  `sha256sums` 与实际下载文件哈希一致。
-- 同时留存 `manifest`、`config.buildinfo`、对应 commit / tag，便于溯源。
+  sha256 与 `kit-sha256sums.txt` / `sha256sums` 一致。
+- 同时留存 kit 内溯源件与对应 commit / run 号，便于溯源。
 
 ## 二、与 K2P 分支的关键差异
 
@@ -27,7 +35,7 @@
 1. 当前设备型号与镜像目标一致：`mediatek/filogic` / `cmcc_rax3000m`。
 2. SHA256 与 `sha256sums` 一致。
 3. 配置备份：`sysupgrade -b` 导出当前配置到安全位置。
-4. 管理通道：确认 SSH / LuCI 在新固件首启后可达；首启 LAN 段为 `192.168.2.0/24`，网关 `192.168.2.1`。
+4. 管理通道：确认 SSH / LuCI 在新固件首启后可达；首启 LAN 段为 `192.168.3.0/24`，网关 `192.168.3.1`（2026-12-05 定编）。
 5. 回滚镜像：本地保留上一版可刷固件与 SHA256；Actions 产物 90 天内可重下。
 6. bootloader 不动：已知信息未包含 RAX3000M 的 bootloader 刷写步骤，不要臆造。
 
@@ -48,7 +56,7 @@
 
 | 项 | 预期 |
 |---|---|
-| LAN IP | `192.168.2.1` |
+| LAN IP | `192.168.3.1`（2026-12-05 定编） |
 | apk 源 | `/etc/apk/repositories.d/distfeeds.list` 域名已切清华镜像 |
 | 时区 | `CST-8` / `Asia/Shanghai` |
 | NTP | `chrony` 在运行，busybox `sysntpd` 已停用 |
@@ -70,8 +78,10 @@
 
 ## 七、归档原则
 
-- Actions 产物 90 天后自动删除；现役固件的 SHA256 记录 + commit / tag 是唯一长期溯源链。
-- 本地只留可刷镜像 + `manifest` + `sha256sums` + `config.buildinfo`，不留 `packages/` 目录。
+- Actions 产物 90 天后自动删除；现役固件的 SHA256 记录 + commit / run 号是唯一长期溯源链。
+- 本地归档以 **kit 为单位**：三件套/官方链 fip + `manifest` + `sha256sums` +
+  `config.buildinfo` + `feeds.buildinfo` + `kit-sha256sums.txt`，不留 `packages/` 目录；
+  kit 文件可直接对号入库 `download/tftp-root/`（取货牌对照见 kit README）。
 - 历史归档按同一规则维护，过期或已被新版本取代的按原则清理。
 
 ## 八、实机现状与验证边界（2026-12-05 快照，刷机决策前必读）

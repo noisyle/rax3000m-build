@@ -5,24 +5,33 @@
 
 ## 一、流水线结构
 
+2026-12-07 重构：参考 mzwrt/mzwrt-25-12 的 `rax3000m-openwrt.yml` 实现（产物收集
+三步法、清盘、防并发），产物形态对齐其 Flash-NAND 刷机指南的「三件套」——
+**preloader + recovery + sysupgrade**（瘦镜像路线不变，见 §七）。采纳/不采纳清单
+与设计理由见 workflow 头注。
+
 ```
 Checkout
+→ Free disk space（mzwrt 同款清盘，磁盘保险项）
 → Install toolchain（apt 重试加固）
 → Clone OpenWrt v25.12.6
-→ Setup feeds（official + passwall + passwall_packages）
+→ Setup feeds（official + passwall@9f703eb + passwall_packages@1ad22706）
 → Apply config（仓库根 .config → openwrt/.config）
 → Apply rootfs overlay（files/ → openwrt/files/）
 → make defconfig
-→ Verify target device（五项快速失败）
-→ make download -j8
+→ Verify target device（11 项快速失败）
+→ make download -j8 + <1KB 残件清理（mzwrt 同款）
 → make -j$(nproc) || make -j1 V=s
-→ Show firmware output
-→ Upload artifact（rax3000m-nand，90 天）
+→ Collect Flash-NAND kit（三件套 + 官方链 fip + 溯源件 + 指纹 + README）
+→ Firmware size gate（sysupgrade 28/29MB；recovery 24/30MB）
+→ Collect PassWall apks（=m 产物）
+→ Upload artifact ×2（rax3000m-flash-nand-kit / passwall-apk，均 90 天）
 ```
 
+`concurrency` 防并发：同分支重复触发会自动取消上一次构建（mzwrt 同款）。
 定时 cron 在 workflow 内注释保留，未启用（60 天无活动会被 GitHub 自动停用）。
 
-## 二、五项防呆（Verify target device）
+## 二、防呆校验（Verify target device，11 项）
 
 `make defconfig` 会**静默丢弃**不满足条件的符号；若不校验，可能构建出默认机型 `openwrt_one`
 或缺关键包的固件，白费约 3.5 小时。CI 在 1 分钟内快速失败：
@@ -30,10 +39,16 @@ Checkout
 | # | 校验 | 防的是什么 |
 |---|---|---|
 | 1 | `CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y` | 缺 `TARGET_MULTI_PROFILE=y` 时设备符号被丢弃 → 回退默认机型 |
-| 2 | `CONFIG_PACKAGE_luci-app-passwall=y` | PassWall feed 失效/地址错 → 符号被静默丢弃 |
-| 3 | `CONFIG_USE_APK=y` | apk 源列表 `/etc/apk/repositories.d/distfeeds.list` 不生成 → 换源脚本 sed 目标不存在 |
-| 4 | `CONFIG_PACKAGE_kmod-tcp-bbr=y` | BBR 必须走 kmod 包；裸 `CONFIG_TCP_CONG_BBR=y` 会被 defconfig 丢弃 |
-| 5 | `CONFIG_PACKAGE_v2ray-geoip=y` | PassWall 分流需要 geo 数据，但其 LUCI_DEPENDS 不含它，须显式勾选 |
+| 2 | `CONFIG_PACKAGE_luci=y` | 瘦镜像必须烤入 web 界面，feed 缺失会被静默丢弃 |
+| 3 | `CONFIG_PACKAGE_dnsmasq-full=y` | PassWall 运行时装的硬依赖（nftset），且烤入避免运行时 dnsmasq 替换中断 DNS |
+| 4 | `CONFIG_USE_APK=y` | apk 源列表 `/etc/apk/repositories.d/distfeeds.list` 不生成 → 换源脚本 sed 目标不存在 |
+| 5 | `CONFIG_PACKAGE_kmod-tcp-bbr=y` | BBR 必须走 kmod 包；裸 `CONFIG_TCP_CONG_BBR=y` 会被 defconfig 丢弃 |
+| 6 | `CONFIG_PACKAGE_ip-tiny=y`（且 ip-full 未回填 =y） | CLI 精简（ip-full→ip-tiny）生效，DEFAULT 注入项可能被回填 |
+| 7 | `CONFIG_PACKAGE_luci-app-passwall=m` | 瘦镜像路线必须 =m（只编 .apk 不进镜像）；=y 撑爆镜像、未选中则 artifact 断供 |
+| 8 | `CONFIG_PACKAGE_v2ray-geoip=m` | geo 数据随 artifact 发布；=y 会把 ~15MB 数据烤进镜像 |
+| 9 | `CONFIG_PACKAGE_ddns-scripts=y` | 主路由身份烤入项（DDNS 远程生命线），丢失 = 重刷后失联窗口 |
+| 10 | `CONFIG_PACKAGE_miniupnpd-nftables=y` | 主路由身份烤入项（烤入≠运行，99-custom 默认关） |
+| 11 | `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | kit 的 recovery 件产出前提；mediatek 默认 y（USES_INITRAMFS），变红 = 上游默认漂移 |
 
 > K2P 分支的防呆还查 DTS 布局与 `kmod-nft-tproxy` / `kmod-tun` / eip93；
 > 本分支无 DTS 覆盖、不需要透明代理内核模块，故不套用那六项。
@@ -64,13 +79,14 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
 `files/` 烤进镜像 rootfs。workflow 用 `mkdir -p openwrt/files && cp -r files/. openwrt/files/`
 合并，保证 `openwrt/files` 已存在也不丢文件。
 
-本分支随镜像烤入三份预置：
+本分支随镜像烤入四份预置：
 
 | 文件 | 作用 |
 |---|---|
 | `files/etc/uci-defaults/99-rax3000m-custom` | LAN IP、apk 源、时区/NTP、无线启用、dropbear 解绑 |
 | `files/etc/uci-defaults/zz-rax3000m-passwall` | PassWall geo 源换 jsdelivr + 每日 4:00 自动更新 |
 | `files/etc/sysctl.d/99-rax3000m-tuning.conf` | BBR + cake + tcp_fastopen + MTU probing |
+| `files/etc/rc.local` | dnsmasq/network 时序护栏 + PassWall geo 源幂等预置（run #12 增补，适配「后装包」场景） |
 
 **源码树级改动（如 DTS）不能放 `files/`。** 本分支当前不需要 DTS 覆盖；
 若未来要改分区表，必须直接覆盖 `openwrt/target/...` 对应文件，并在 workflow 单独加步骤与防呆
@@ -89,13 +105,30 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
   导致 22 端口不通。
 - 预置脚本是 ash 脚本，改动后必做 `sh -n`；CRLF 是常见失败源。
 
-## 七、编译与产物
+## 七、编译与产物（Flash-NAND kit）
 
-- 下载：`make download -j8`；编译：`make -j$(nproc)`，失败回退 `make -j1 V=s` 输出详细日志。
-- 产物目录：`openwrt/bin/targets/mediatek/filogic/`。
-- Actions artifact：`rax3000m-nand`，`retention-days: 90`。
-- 本地归档原则：只留可刷镜像 + `manifest` + `sha256sums` + `config.buildinfo`；
-  记录 SHA256 与对应 commit / tag。超过 90 天后 Actions 产物会被删除，只能重跑构建。
+- 下载：`make download -j8`（+ `<1KB` 残件清理）；编译：`make -j$(nproc)`，
+  失败回退 `make -j1 V=s` 输出详细日志。
+- 产物目录：`openwrt/bin/targets/mediatek/filogic/`；workflow 只**收集 curated kit**
+  发布，不再整包倾倒 bin/targets。
+- Actions artifact ×2（各 90 天）：
+  - **`rax3000m-flash-nand-kit`**：Flash-NAND 三件套 + 官方链 fip + 溯源件 + 指纹 +
+    README（对号入座刷机四步，内容见 `.github/flash-nand-kit-README.md` 模板）：
+
+    | kit 件 | 产物名（filogic.mk 固定名，v25.12.6 源码定案） |
+    |---|---|
+    | preloader（BL2，DDR4） | `openwrt-…-nand-ddr4-preloader.bin`（ARTIFACT 定义） |
+    | recovery | `openwrt-…-initramfs-recovery.itb`（KERNEL_INITRAMFS_SUFFIX，默认必产出） |
+    | sysupgrade（瘦镜像） | `openwrt-…-squashfs-sysupgrade.itb`（镜像名不含 nand 段） |
+    | 官方链 fip | `openwrt-…-nand-ddr4-bl31-uboot.fip`（非现役 fip-fit，归档弹药） |
+  - **`passwall-apk`**：=m 运行时安装件（scp + apk add，findings §6.2）。
+- 体积门禁：sysupgrade >28MB 警告 / >29MB 失败（fip-fit 大卷挂死线，22.56/28.25MiB
+  实证安全）；recovery >24MB 警告 / >30MB 失败（RAM 装载预算，22.56MiB 可用 / 48MB 挂死）。
+- 命名纪律：**不学 mzwrt 改名 MzWrt 前缀**——文件名 = tftp-root 弹药牌 / uboot 菜单
+  取货牌，改名即断弹药链。
+- 本地归档原则：kit 即归档单位（镜像 + `manifest` + `sha256sums` + `config.buildinfo` +
+  `feeds.buildinfo` + `kit-sha256sums.txt`）；记录 SHA256 与对应 commit / run 号。
+  超过 90 天后 Actions 产物会被删除，只能重跑构建。
 
 ## 八、变更纪律
 

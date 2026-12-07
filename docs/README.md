@@ -10,7 +10,7 @@
 |---|---|---|
 | [rax3000m-build-notes.md](rax3000m-build-notes.md) | **构建流水线与防呆**：workflow 步骤、apt 加固、feeds、defconfig 五项校验、rootfs overlay、产物与溯源 | 改构建 / 查 CI 失败 / 理解 defconfig |
 | [rax3000m-package-selection.md](rax3000m-package-selection.md) | **包选择解读**：PassWall/xray、apk、geo、chrony、BBR/cake、LuCI 中文化、为什么不做 K2P 式精简 | 增删包 / 换 feed / 审计 .config |
-| [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：产物识别、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
+| [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：Flash-NAND kit 产物映射、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
 | [rax3000m-proxy-integration.md](rax3000m-proxy-integration.md) | **PassWall 代理集成**：feed 与包、geo 预置、VLESS+TLS+Vision 参数约定、验证方法 | 配节点 / 排障 / 切换订阅 |
 
 ## 基线速览
@@ -23,8 +23,8 @@
 | 包管理 | apk：`CONFIG_USE_APK=y` + `CONFIG_PACKAGE_apk-mbedtls=y` |
 | 关键 profile | `CONFIG_TARGET_MULTI_PROFILE=y`、`CONFIG_TARGET_PER_DEVICE_ROOTFS=y` |
 | 第三方 feed | `passwall` + `passwall_packages`（追加到 `feeds.conf.default` 末尾） |
-| 首启 LAN | `192.168.2.1` |
-| CI 产物 | artifact 名 `rax3000m-nand`，保留 90 天 |
+| 首启 LAN | `192.168.3.1`（2026-12-05 定编） |
+| CI 产物 | artifact `rax3000m-flash-nand-kit`（Flash-NAND 三件套 + 官方链 fip + 溯源件）+ `passwall-apk`，保留 90 天 |
 | 编译超时 | 330 分钟（GitHub 6 小时硬上限内留余量；实际全量构建约 3.5 小时量级） |
 
 ## 脱敏说明
