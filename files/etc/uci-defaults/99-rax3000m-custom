@@ -75,7 +75,7 @@ logger -t 99-rax3000m-custom "无线已默认开启（radio+SSID）"
 # 5) dropbear 取消接口地址绑定（2026-12-02 实机踩坑修正，通用）
 #    config_generate 可能给 dropbear 生成 DirectInterface='lan'，init 脚本随之
 #    绑定到 lan 的「当前地址」。时序竞争：dropbear@19 启动时 network@20 尚未运行，
-#    lan 仍是默认 192.168.1.1；本脚本 #1 把 LAN 改为 192.168.2.1 后 dropbear 仍
+#    lan 仍是默认 192.168.1.1；本脚本 #1 把 LAN 改为 192.168.3.1 后 dropbear 仍
 #    监听旧地址 → 22 端口不通（rc list 却显示 running）。删除该选项回到默认
 #    全接口监听（0.0.0.0），与 LAN IP 取值解耦，彻底规避时序问题。
 uci -q delete dropbear.main.DirectInterface
@@ -87,5 +87,17 @@ uci -q delete dropbear.main._direct
 #    config 段若被 defconfig 缺省则由本行显式落 enabled=0，双保险。
 uci -q set upnp.config.enabled='0'
 /etc/init.d/miniupnpd disable 2>/dev/null
+
+# 7) MTK 硬件转发开（2026-12-08 项目目标「集成 MTK 相关优化」，mzwrt 固件同款默认）
+#    flow_offloading（软件）+ flow_offloading_hw（MT7981 PPE 硬件 NAT）+ packet_steering
+#    （双核软中断分散）。OpenWrt 原生默认全关——不预置的话 NAT 吞吐相对 mzwrt 固件
+#    会回退。双路径设计（mzwrt README）：DIRECT 流量吃 PPE 硬件转发低延迟高速率；
+#    代理流量不走 offload 属正常（走内核 BBR）。
+#    hw 依赖 kmod-nft-offload（.config MTK 优化集显式勾选）；mzwrt 自检命令同款：
+#    uci show firewall.@defaults[0] | grep flow && uci get network.globals.packet_steering
+uci set firewall.@defaults[0].flow_offloading='1'
+uci set firewall.@defaults[0].flow_offloading_hw='1'
+uci -q set network.globals.packet_steering='1'
+logger -t 99-rax3000m-custom "MTK 硬件转发已开（sw+hw offload + packet steering）"
 
 exit 0

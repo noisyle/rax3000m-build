@@ -64,7 +64,7 @@
 | dropbear | 取消 `DirectInterface` 绑定，监听全接口，22 端口可达 |
 | PassWall | `/etc/config/passwall` 完整骨架存在；geo 源为 jsdelivr，每日 4:00 更新 |
 | 内核参数 | `sysctl net.ipv4.tcp_congestion_control` = `bbr`，`net.core.default_qdisc` = `cake` |
-| 流量卸载 | OpenWrt 原生默认**关**（`uci show firewall.@defaults[0]`）——与 mzwrt 固件默认开 sw+hw offload 不同，NAT 吞吐会回退；非故障。主路由态是否开启 = Phase D 决策项（mzwrt 经验：DIRECT 流吃 MT7981 硬件转发，代理流不走 offload 属正常） |
+| 流量卸载 | `flow_offloading` / `flow_offloading_hw` / `packet_steering` = **开**（99-custom #7 预置，mzwrt 同款 MTK 硬件转发；OpenWrt 原生默认关）。验收：`uci show firewall.@defaults[0] | grep flow` 双 `1`、`uci get network.globals.packet_steering` = `1`。DIRECT 流吃 MT7981 PPE 硬件转发，代理流不走 offload 属正常（双路径设计） |
 
 若任一项不符，先查对应预置脚本是否被执行（uci-defaults 成功执行后会自删；非 0 会下次重试）。
 

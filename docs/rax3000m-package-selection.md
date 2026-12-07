@@ -46,6 +46,10 @@ geo 数据实装**官方 feed 版本**（c091498 manifest 实测：geoip 2026100
 
 ## 四、网络与系统能力
 
+> ⚠️ 本节为 2026-11-29 **全功能版**（c091498）的选包清单。run #12 起切瘦镜像路线，
+> 现役清单以仓库根 `.config` 为准（官方默认包集 + LuCI/中文 + ddns/upnp 烤入，
+> PassWall 全家 =m 运行时装）；本节保留作能力清单参考与历史对照。
+
 按现网用途保留：DDNS（现网仅 3322.org 在用；no-ip.com 条目 2026-11-29 拍板弃用，
 `ddns-scripts-services` 含双 provider 仅作备选）、WoL/etherwake、ksmbd-server（现网同款；不引入 samba4 全家桶）、
 filebrowser、p910nd、ttyd、sqm + qos、mwan3、upnp、microsocks、adblock、statistics、
@@ -62,6 +66,23 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
 - 开机参数：`files/etc/sysctl.d/99-rax3000m-tuning.conf` 设
   `tcp_congestion_control=bbr`、`default_qdisc=cake`、`tcp_fastopen=3`、`tcp_mtu_probing=1`。
   kmodloader 先加载模块，`/etc/init.d/sysctl`（START=11）再应用配置，故开机即生效。
+
+### MTK 优化集（2026-12-08 项目目标「集成 MTK 相关优化」，mzwrt 同款）
+
+- `CONFIG_PACKAGE_kmod-nft-offload=y`：fw4 flowtable 内核支撑，`flow_offloading_hw`
+  （MT7981 PPE 硬件 NAT）必需；DEVICE_PACKAGES 不含它，必须显式勾选（mzwrt workflow 同款校验）。
+- `# CONFIG_OPENSSL_ENGINE is not set` + `# CONFIG_OPENSSL_WITH_TLS_COMPRESSION is not set`：
+  规避 MTK `/dev/crypto` 不稳路径（mzwrt 明示关闭 AFALG/devcrypto engine）；TLS compression
+  关闭兼作 CRIME 缓解。libopenssl3 已随 ddns-scripts 进镜像——引擎 ≠ 功能，curl/ddns 普通 TLS 不受影响。
+- uci 侧（`99-rax3000m-custom` #7）：`flow_offloading` + `flow_offloading_hw` + `packet_steering`
+  全开——OpenWrt 原生默认全关，不预置则相对 mzwrt 固件 NAT 吞吐回退。双路径设计：
+  DIRECT 流吃 PPE 硬件转发，代理流不走 offload（走内核 BBR）属正常。
+- sysctl 侧（`99-rax3000m-tuning.conf` mzwrt 同款段）：conntrack 32768（省 ~10MB）、
+  min_free_kbytes 16MB 水位、TCP 窗口 8MB、`slow_start_after_idle=0`（跨境长肥管道）。
+- **与 mzwrt 的偏差点**：qdisc 用 **cake**（本仓库 K2P run#8 实证选择），mzwrt 用 fq_pie
+  ——两者皆合理，不随。
+- 待评估（未实施）：`wpad-openssl` 换装（WPA3/802.11r 全量功能，mzwrt 同款；当前
+  开放网络场景无需求，上 WPA3 时再评估）。
 
 ## 六、为什么不做 K2P 式精简
 
