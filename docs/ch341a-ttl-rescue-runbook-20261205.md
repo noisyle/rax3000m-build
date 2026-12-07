@@ -221,3 +221,62 @@ CH341A 到货
 │   └─ Step B 后仍挂 → TTL 补接（挂点诊断）→ 仍无解 → Step C 全片 → 出厂系统
 │       └─ 出厂系统仍挂 → 硬件层，换板/示波器
 ```
+
+## 十一、救援完成档案（2026-12-07 实战闭环）
+
+### 11.0 最终态（本节为验收基准）
+
+| 分区 | 内容 | 说明 |
+|---|---|---|
+| bl2 | mzwrt Flash-NAND 指南版 preloader | 经官方流程写入 |
+| fip | fip-fit `mt7981-cmcc_rax3000m-nand-fip-fit.bin`（`2821db8d`） | 同 11-29 稳定态 |
+| ubi | mzwrt 25.12（`MzWrt-20261128`，OpenWrt 25.12.6 r33311 主线 + Mz 定制，kernel 6.12.112） | **按官方 recovery→sysupgrade 流程正规安装**，卷布局 = kernel/rootfs + overlay |
+| factory | 从未触碰 | WiFi eeprom + MAC 完好 |
+| 运行态 | LAN 192.168.10.1/24，root 无密码，DHCP 正常 | mzwrt 出厂默认 |
+
+设备复活。CH341A 编程器路线（§十）全程未动用，作为后备预案归档。
+
+### 11.1 实战时间线（有效路径）
+
+1. **TTL 诊断**（§四 M2.5）：preloader 码块（F0/FA/F9/V0/00-02/BP/EC/T0）后 `System halt!`，早于 U-Boot。确定性复现，LED 不亮。
+2. **mtk_uartboot 注入通道建立**（本 runbook 之前没有的武器）：
+   - 工具：`emergency\mtk_recovery\mtk_uartboot.exe`（v0.1.1 Windows 版）
+   - 命令：`.\mtk_uartboot.exe -s COM4 -p mt7981\mt7981-ddr4-bl2.bin --aarch64 -f <FIP文件>`
+   - 顺序铁律：**先起工具再上电**（BROM 握手在上电瞬间）；PuTTY 必须先关（独占 COM4）
+   - 成功序列：`hw code: 0x7981` → `EMI: DDR4 / 512MB / mem test passed` → `Received FIP @ 0x40400000`
+   - **BROM download mode 无需任何 strap/焊盘**，flash 引导链坏死也能握手（issue #90 同款救援）
+3. **RAM uboot 菜单写入**（官方 2025.10 bootmenu，选项 7/8/5 = fip/bl2/ubi 三分区重写；TFTP 文件名 = 固定取货牌，货由 PC 侧 tftp-root 决定）
+4. **间歇性 halt 阶段**：全新擦写后曾一次冷启动成功，随后又 T0 → 定性为 stock preloader DDR 训练温度敏感（注入的同源 bl2 冷态 DDR4 训练 + memtest 通过）
+5. **决定性发现：按住 RESET 重启 = 硬件级 bootmenu 入口**——不再依赖 bootdelay 倒计时（env 会被另一个 uboot 覆盖，见 11.3），100% 可复现
+6. **mzwrt 官方 Flash-NAND 流程**（https://github.com/mzwrt/mzwrt-openwrt/tree/main/Flash-NAND）：
+   uboot 刷 preloader + u-boot（`mt7981-cmcc_rax3000m-nand-fip-fit.bin`）+ recovery → recovery 系统内刷 sysupgrade → 正规卷布局 + overlay 建立 → 全功能恢复
+
+### 11.2 根因定案
+
+- **T0 halt 根因**：stock preloader 的 DDR 训练对冷态/温度敏感（12 月室温经典病），非数据层问题。证据链：注入版 bl2（同源 bacca82a8）冷态 DDR4 训练 + 512MB memtest 通过；同字节冷启动一次过一次不过
+- **mzwrt 直刷 sysupgrade 失败（无 config 无网络）的根因**：uboot 菜单直刷 sysupgrade.itb = 整包塞进静态 `fit` 卷，**无 rootfs_data overlay**，首次配置生成无处落盘（hostname `(none)`、无 br-lan、无 DHCP、无 logd）。必须走 recovery→sysupgrade 的官方两段式
+- **fip 区单元退化**（12-05 疑似）降级为次嫌：全新擦写后曾冷启动成功，说明字节层可修复；真正卡死主机的是 DDR 训练
+
+### 11.3 踩坑实录（下次救援直接绕开）
+
+1. **两个 uboot 共用 u-boot-env 分区但格式不同**：fip-fit 的 saveenv 会覆盖官方 uboot 的 bootdelay 等变量 → 依赖 bootdelay 抓菜单不可靠 → **用 RESET 按钮入口**
+2. **PC 侧副 IP 不持久**：`netsh add address` 掉了要重加；接口名带后缀（本机 = `以太网 2`/ifIndex 18，用错名字加不上还报权限）；非管理员 shell 加 IP 会失败（UAC 弹窗 + `New-NetIPAddress -InterfaceIndex 18` 是解法）
+3. **tftpd 服务器重传节奏 vs 客户端预算**：旧版 4 秒重发 + 忽略回退 ACK，fip-fit 老客户端（重试预算小）一次丢块就死（`-64`）。已补丁：1 秒重发 + 客户端回退即重传（`C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`）。大文件传输用官方 uboot 客户端最稳（29.6MB 实测 12.2s）
+4. **主线内核（25.12 系）mtd 无 BMT**：mtd 编号反转（mtd1=fip、mtd4=bl2），bl2/factory/fip 有 DT 只读标记，Linux 侧写不进，**写入必须走 uboot 侧**
+5. **读回哈希验证会被退化单元骗过，只有冷启动是真理**（12-05 教训，11.2 佐证）
+6. **scp 需 `-O`**（dropbear 无 sftp-server）；mzwrt 默认 LAN 192.168.10.1 与救援网段（192.168.1.x/192.168.3.x）不同，跨阶段切 IP
+
+### 11.4 弹药与工具链（救援后归档位置）
+
+- `emergency\mtk_recovery\`：mtk_uartboot.exe + mt7981 四款 bl2（ddr3/ddr4 各 UART 注入版）
+- `download\tftp-root\`：全套取货牌（preloader/fip-fit/sysupgrade/recovery 双命名版 + 官方兜底 `bl2.bin`/`fip.bin`）
+- `download\24.10\`：MzWrt recovery.itb（23.6MB，RAM 工具车）+ 24.10 全套
+- `emergency\tools\uboot-envtools-2025.10-r2.apk`：fw_setenv 备用
+- 自构建 bl2 `59414d69`（DDR init 本机实测通过）：若 mzwrt 版 preloader 冷启动再现间歇 halt，经 uboot 菜单换装即为修复件
+
+### 11.5 遗留验收与后续
+
+- [ ] 冷启动 ×3 复验（断电 30 秒 ×3，全部应进 bootmenu/系统）——验证现行 preloader 的冷态训练
+- [ ] TTL 线留作观察，稳定一周后可拆
+- [ ] run#13（ddns/upnp 烤入版）构建未触发——Actions 手动 Run workflow，产物经 mzwrt webui/sysupgrade 升级（同为 mediatek/filogic 主线 FIT，兼容互刷）
+- [ ] 本节时间线同步 incident-20261205-fipfit-brick.md 归档
