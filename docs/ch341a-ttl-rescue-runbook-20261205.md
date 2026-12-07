@@ -271,10 +271,10 @@ CH341A 到货
 ### 11.4 弹药与工具链（救援后归档位置）
 
 - `emergency\mtk_recovery\`：mtk_uartboot.exe + mt7981 四款 bl2（ddr3/ddr4 各 UART 注入版）
-- `download\tftp-root\`：全套取货牌（preloader/fip-fit/sysupgrade/recovery 双命名版 + 官方兜底 `bl2.bin`/`fip.bin`）
+- `download\tftp-root\`：全套取货牌 + 官方兜底 `bl2.bin`/`fip.bin`（清单与指纹见 `tftp-root/README.md`）
 - `download\24.10\`：MzWrt recovery.itb（23.6MB，RAM 工具车）+ 24.10 全套
 - `emergency\tools\uboot-envtools-2025.10-r2.apk`：fw_setenv 备用
-- 自构建 bl2 `59414d69`（DDR init 本机实测通过）：若 mzwrt 版 preloader 冷启动再现间歇 halt，经 uboot 菜单换装即为修复件
+- 自构建 bl2/fip 对（`59414d69`/`c30c0494`）已于 2026-12-07 随产物清场删除——现行 bl2（`50aa4a8c`）冷启动 ×3 实证后无留存价值；如需 DDR 修复件，按 §九 uboot 自构建流水线重新生成
 
 ### 11.5 遗留验收与后续
 
