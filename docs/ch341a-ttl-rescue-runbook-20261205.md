@@ -51,6 +51,7 @@
 |---|---|---|
 | M1 | 出现输出（哪怕是乱码或 `F0: xxxx` 类代码） | 接线通 ✓ |
 | M2 | preloader/DRAM 训练输出（`F0:/F1:/K0:` 之类代码行） | BL2 活 ✓（出厂件正常） |
+| M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。含义：①接线通 ✓ ②BL2 活 ✓ ③**fip-fit 在 preloader 裸读路径下不可用**（与 12-05 T4 的 SSH 读回哈希命中互补——BMT 路径读得到、裸读读不到，IR §三 L1 的 BMT 嫌疑层实锤现场）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 §十 SOP8 Step B 或 mtk_uartboot 注入 |
 | M3 | `U-Boot 2022.10 ...` banner | fip-fit 活 ✓ |
 | M4 | `Hit any key to stop autoboot: 3` / bootmenu 倒计时 | **按住 Enter 狂敲** → 进 CLI 或 bootmenu |
 | M5 | 倒计时错过 → autoboot 继续 → **中途永久静默**（读 65MB fit 卷挂死） | 挂点实锤 |
