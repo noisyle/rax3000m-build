@@ -127,3 +127,13 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 - `ch341a-ttl-rescue-runbook-20261205.md`：TTL 救援操作手册
 - `rax3000m-flash-and-upgrade.md` §八/§九：实机现状快照与 bootloader 恢复体系
 - `20261204-mainrouter-cutover-plan.md`：Phase C/D 交接计划（Phase D 未开始，不受本故障影响）
+
+---
+
+## 结案（2026-12-07）
+
+本故障闭环：mtk_uartboot 注入（BROM 免 strap）→ RESET 按钮 bootmenu 入口 → mzwrt 官方 Flash-NAND 两段式安装（preloader + fip-fit + recovery → recovery 内刷 sysupgrade），冷启动 x3 复验通过，设备恢复 mzwrt 稳态（LAN 192.168.10.1）。
+
+根因定案：T0 halt = stock preloader DDR 训练冷态敏感（非数据层）；「直刷 sysupgrade 无配置」= uboot 菜单直刷绕过了 recovery→sysupgrade 两段式导致无 rootfs_data overlay。
+
+完整时间线、踩坑实录、弹药清单见 ch341a-ttl-rescue-runbook-20261205.md §十一 与 download/tftp-root/README.md。

@@ -228,7 +228,7 @@ CH341A 到货
 
 | 分区 | 内容 | 说明 |
 |---|---|---|
-| bl2 | mzwrt Flash-NAND 指南版 preloader | 经官方流程写入 |
+| bl2 | 官方 ddr4 preloader（run12 版 `50aa4a8c`，经 Flash-NAND 指南流程写入） | **冷启动 ×3 实证通过**（2026-12-07） |
 | fip | fip-fit `mt7981-cmcc_rax3000m-nand-fip-fit.bin`（`2821db8d`） | 同 11-29 稳定态 |
 | ubi | mzwrt 25.12（`MzWrt-20261128`，OpenWrt 25.12.6 r33311 主线 + Mz 定制，kernel 6.12.112） | **按官方 recovery→sysupgrade 流程正规安装**，卷布局 = kernel/rootfs + overlay |
 | factory | 从未触碰 | WiFi eeprom + MAC 完好 |
@@ -237,6 +237,8 @@ CH341A 到货
 设备复活。CH341A 编程器路线（§十）全程未动用，作为后备预案归档。
 
 ### 11.1 实战时间线（有效路径）
+
+> **标准路线速记**：TTL 诊断挂点 → `mtk_uartboot` 注入（工具先起、后上电）→ **RESET 键进 bootmenu** → 菜单重刷 preloader + uboot(fip-fit) + recovery → recovery 系统内刷 sysupgrade → 冷启动 ×3 验收。弹药牌与指纹清单见 `download/tftp-root/README.md`。
 
 1. **TTL 诊断**（§四 M2.5）：preloader 码块（F0/FA/F9/V0/00-02/BP/EC/T0）后 `System halt!`，早于 U-Boot。确定性复现，LED 不亮。
 2. **mtk_uartboot 注入通道建立**（本 runbook 之前没有的武器）：
@@ -276,7 +278,7 @@ CH341A 到货
 
 ### 11.5 遗留验收与后续
 
-- [ ] 冷启动 ×3 复验（断电 30 秒 ×3，全部应进 bootmenu/系统）——验证现行 preloader 的冷态训练
+- [x] 冷启动 ×3 复验（2026-12-07 通过：三次均正常引导至 webui，**结案**）
 - [ ] TTL 线留作观察，稳定一周后可拆
 - [ ] run#13（ddns/upnp 烤入版）构建未触发——Actions 手动 Run workflow，产物经 mzwrt webui/sysupgrade 升级（同为 mediatek/filogic 主线 FIT，兼容互刷）
-- [ ] 本节时间线同步 incident-20261205-fipfit-brick.md 归档
+- [x] 时间线已同步 incident 档案（2026-12-07）
