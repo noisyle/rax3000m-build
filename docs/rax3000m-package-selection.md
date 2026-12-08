@@ -29,20 +29,33 @@ CONFIG_PACKAGE_apk-mbedtls=y
 
 ## 三、代理能力
 
+> **2026-12-08 现状**：本节为 run#11 全功能烤入时代的清单留档；现役形态见
+> `rax3000m-proxy-integration.md` §二/§七——run#19 实机运行时装回成功（PassWall
+> 26.12.1 + sing-box 1.14.8，金标准验收通过）；run#20 起只烤 app 清单缺口三件
+> （chinadns-ng/dns2socks/tcping，passwall_packages 钉版 feed 供料），ipt2socks /
+> geo / app / 核心全部运行时渠道（2026-12-08 二次审计，源码依据见该文 §二注）。
+
 | 包 | 作用 | 备注 |
 |---|---|---|
 | `luci-app-passwall` | 代理主程序 / LuCI | 来自 `passwall` feed；旧 `xiaorouji` 主源已删除 |
 | `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；`luci-app-passwall` 仅第三方主源提供 |
-| `v2ray-geoip` / `v2ray-geosite` | 分流数据 | PassWall 的 LUCI_DEPENDS 不含，必须显式勾；装到 `/usr/share/v2ray/` |
+| `v2ray-geoip` / `v2ray-geosite` | 分流数据（仅 `_shunt` 分流节点需要） | PassWall 的 LUCI_DEPENDS 不含；官方 feed 的 `net/v2ray-geodata` 提供两包，运行动时 `apk add v2ray-geoip v2ray-geosite` 即可（run#20+ 不烤入，理由见下） |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
 | `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |
 | `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端；上游境内四源（uci-defaults #8，「服务→Chrony」页管理） |
 | `ca-bundle` | 证书信任链 | 严格校验（`skip-cert-verify=false`）依赖它；精简清单已确认保留 |
 
-geo 数据实装**官方 feed 版本**（c091498 manifest 实测：geoip 202610050438-r1 / geosite
-20261009101206-r1；`passwall_packages` 的 2026-11-26 新版并不生效——同名包按 feeds
-顺序装官方版）。烤入旧版无碍：首启 `zz-rax3000m-passwall` 把更新源换成 jsdelivr CDN
-+ 每日 4:00 自动更新，首更即换新。
+geo 数据在官方 feed 由 `net/v2ray-geodata` 的 Makefile 生成两个包（geoip 202610050438-r1 /
+geosite 20261009101206-r1，c091498 manifest 实证）。**2026-12-08 二次审计起不再烤入**：
+`app.sh` 只对 `_shunt` 分流节点检查 geo 文件，普通 VLESS 节点的 chnroute 分流走文本
+IP 表（`ispip.clang.cn` / `gaoyifan/china-operator-ip`）；**勘误（2026-12-09 实机）**：
+geo 自动更新默认关闭（`0_default_config` 里 `geoip_update=0`/`geosite_update=0`，且
+`update_week_mode` 未设导致更新 cron 不写入），所以烤入的 geo 是**会静默过时的静态
+快照**，而不是「会被每日 4:00 更新覆盖」——需要时
+`apk add v2ray-geoip v2ray-geosite` 一条命令直装（官方源，实机验证）。
+（2026-12-08 复核：官方 feed 确有 `v2ray-geoip/geosite`——模糊搜索实证；当日早些用
+`apk search "^name$"` 精确匹配误判 MISSING 系该语法在本镜像不可信，`^curl$` 连官方
+必有的 curl 都找不到，判官方源有无以 apk 依赖解析/模糊搜索为准。）
 
 ## 四、网络与系统能力
 

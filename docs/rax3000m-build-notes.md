@@ -88,7 +88,7 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
 | 文件 | 作用 |
 |---|---|
 | `files/etc/uci-defaults/99-rax3000m-custom` | LAN IP、apk 源、时区/NTP、无线启用、dropbear 解绑 |
-| `files/etc/uci-defaults/zz-rax3000m-passwall` | PassWall geo 源换 jsdelivr + 每日 4:00（未装 PassWall 时自动跳过） |
+| `files/etc/uci-defaults/zz-rax3000m-passwall` | PassWall geo 源换 jsdelivr + 规则每日 4:00 更新。**⚠️ 只在首启执行；本路线 app 是运行时装的，首启时被自身 guard 跳过（未生效），装机后须按 `proxy-integration.md` §七 第 8 步手动补 `update_week_mode`** |
 | `files/etc/sysctl.d/99-rax3000m-tuning.conf` | BBR + cake + tcp_fastopen + MTU probing |
 | `files/etc/rc.local` | dnsmasq/network 时序护栏 + PassWall geo 源幂等预置（适配运行时「后装包」场景，未装则跳过） |
 

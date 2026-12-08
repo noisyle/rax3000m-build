@@ -17,8 +17,15 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #
 # 瘦镜像铁律（run #12/#13，.config 头注详证）：
 #   - sysupgrade ≤28MB（fip-fit 大卷挂死线：22.56/28.25MiB 实证安全，48/65MB 挂死）；
-#   - 2026-12-08 起基础镜像阶段不编 PassWall：不追加第三方 feed、不编 =m apk、
-#     不发布 passwall-apk artifact——减少上游漂移面与构建耗时，先把基础镜像跑通。
+#   - PassWall 供给演进：run#12/#13 全家 =m（编不装）→ 9533320 全撤（纯基础
+#     镜像）→ 2026-12-08 晚 run#19 运行时装回成功后重新供料 → 同日二次审计按
+#     「只烤运行时装 app 必需且官方源没有的包」收敛定案：烤入 chinadns-ng /
+#     dns2socks / tcping 三件（= luci-app-passwall 的 LUCI_DEPENDS 缺口，~286KB，
+#     passwall_packages 钉版 1ad2270 供料）。不烤：ipt2socks（不在 LUCI_DEPENDS，
+#     仅 Socks 节点类型需要）、geo 数据（app.sh 只对 _shunt 分流节点检查 geo，
+#     普通 VLESS 走文本 IP 表；geo 自动更新默认关闭故烤入的快照会静默过时，
+#     白占 ~5.2MB 并给 CI 增加 v2fly GitHub release 下载依赖）。app + 核心仍运行时（GH release .apk +
+#     sagernet 二进制/App Update）。实录与四坑见 docs/rax3000m-proxy-integration.md §七。
 #
 # Flash-NAND kit 产物形态（对号入座 mzwrt Flash-NAND 刷机四步）：
 #   ① preloader（bl2.html）→ kit 的 nand-ddr4-preloader.bin（本机 DDR4）
@@ -95,15 +102,24 @@ jobs:
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # 官方 feed 默认（feeds.conf.default 自带）。2026-12-08 起基础镜像阶段
-      # 不再追加 PassWall 第三方 feed：不编代理包，减少 feeds update 耗时与上游漂移面。
-      # 历史故障与恢复方法（feed 钉版 ^sha 语法、v2ray-plugin Go 版本漂移）见
-      # docs/build-troubleshooting.md；原钉版记录保留在 git 历史 119c9a8 版 build.yml。
-      - name: Setup feeds (official only)
+      # 官方 feed 先装全（install -a），passwall_packages 只按需装 .config 引用的
+      # 三件（2026-12-08 晚二次审计定案）——不 install -a 第三方 feed：省掉上百个
+      # 无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata 的 geo 包若被
+      # feed 同名覆盖会改变版本来源）、缩短 feeds 阶段。
+      # 供料范围 = luci-app-passwall 26.12.1 的 LUCI_DEPENDS 中官方 feed 缺的三件：
+      #   chinadns-ng / dns2socks / tcping（官方 feed 无，run#19 实机 apk 依赖解析
+      #   实证）。geo 数据不烤（需要时 apk add v2ray-geoip v2ray-geosite），ipt2socks
+      # 不烤（不在 LUCI_DEPENDS）；理由见文件头注与 docs/rax3000m-proxy-integration.md。
+      # commit 与 run#12/#13 成功构建一致（1ad2270）；钉版原因与 ^sha 语法铁律
+      # （`;` 后接的是分支名）见 docs/build-troubleshooting.md。
+      - name: Setup feeds (official + passwall_packages scoped)
         working-directory: openwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
+          ./scripts/feeds update passwall_packages
+          ./scripts/feeds install chinadns-ng dns2socks tcping
 
       - name: Apply config (repo root .config)
         run: cp .config openwrt/.config
@@ -118,8 +134,10 @@ jobs:
       #     chrony 接管 NTP、无线默认开启、dropbear 解绑接口；
       #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 源预置，
       #     基础镜像阶段首启自适应跳过（配置不存在则 exit 0 自删），装包后靠 rc.local 生效；
-      #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + cake qdisc
-      #     （/etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）；
+      #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + fq_codel qdisc
+      #     （2026-12-08 run#19 实机核验修正：无 kmod-sched-cake，写 cake 会 ENOENT
+      #     且 busybox sysctl -p 首错即中止后续全部行，qdisc 行已移文件末尾；
+      #     /etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）；
       #   files/etc/rc.local —— dnsmasq/network 时序护栏（等 br-lan 就绪后重启
       #     dnsmasq 一次）+ PassWall geo 更新源幂等预置（后装包场景每次开机生效）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
@@ -225,6 +243,33 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-nft-offload=y' .config \
             || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
           echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
+          # 2026-12-08 晚二次审计定案：只烤 luci-app-passwall 的 LUCI_DEPENDS 缺口三件。
+          #   官方 feed 无这三件（run#19 实机 apk 依赖解析实证）；geo 官方 feed 有
+          #   （net/v2ray-geodata）但本镜像不烤（2026-12-09 实机移走 geo 验证不影响
+          #   PassWall 启动）；ipt2socks 不在 LUCI_DEPENDS 也不烤。
+          #   ⚠️ 镜像内 apk search 精确匹配（^name$）不可信（curl 误报 MISSING 实证），
+          #   判官方源有无以 apk 依赖解析 / 模糊搜索为准（proxy-integration §七）。
+          grep -q '^CONFIG_PACKAGE_chinadns-ng=y' .config \
+            || { echo '::error::chinadns-ng 丢失：官方 feed 无此包，不烤入则运行时装 PassWall 永远缺 DNS 分流件（只能靠历史 artifact 兜底）'; exit 1; }
+          echo 'OK: chinadns-ng（DNS 分流小件烤入）'
+          grep -q '^CONFIG_PACKAGE_dns2socks=y' .config \
+            || { echo '::error::dns2socks 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖（缺了 apk add 解析失败）'; exit 1; }
+          echo 'OK: dns2socks（烤入）'
+          grep -q '^CONFIG_PACKAGE_tcping=y' .config \
+            || { echo '::error::tcping 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖'; exit 1; }
+          echo 'OK: tcping（烤入）'
+          # 负向门禁：非必需 / 运行时渠道的包不得被烤入
+          grep -qE '^CONFIG_PACKAGE_ipt2socks=(y|m)$' .config \
+            && { echo '::error::ipt2socks 被选入：不在 LUCI_DEPENDS（仅 Socks 节点类型需要），本路线透明代理由 sing-box 自身 REDIRECT/TPROXY 承担；确需 Socks 节点时再评估'; exit 1; } || true
+          grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
+            && { echo '::error::geo 数据被烤入：geo 自动更新默认关闭（geoip_update=0），烤入的是会静默过时的静态快照，白占 ~5.2MB，且给 CI 增加 v2fly release 下载依赖；普通 VLESS 走文本 IP 表不检查 geo，需要时 apk add v2ray-geoip v2ray-geosite（官方源，2026-12-09 实机直装验证）'; exit 1; } || true
+          echo 'OK: ipt2socks / geo 未烤入（非必需，运行时渠道）'
+          # 负向门禁：app 与核心永远不烤（运行时渠道），选入即路线错误
+          grep -qE '^CONFIG_PACKAGE_luci-app-passwall=(y|m)$' .config \
+            && { echo '::error::luci-app-passwall 被烤入：app 保持运行时渠道（GH release 月更 + 自更新页），烤入即冻结版本'; exit 1; } || true
+          grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
+            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 sagernet 官方二进制/App Update'; exit 1; } || true
+          echo 'OK: app/核心未烤入（运行时渠道正确）'
           # 2026-12-08 run#17 教训：上游 openssl/Config.in 整体包在
           #   `if PACKAGE_libopenssl`（第 1 行）… `endif`（第 310 行）内。
           #   撤出 PassWall 后基础镜像未选 libopenssl → OPENSSL_ENGINE 与
@@ -289,7 +334,7 @@ jobs:
           echo 'OK: 三件套 + 官方链 fip 四件齐'
 
           # 溯源件（归档原则：可刷镜像 + manifest + sha256sums + config.buildinfo；
-          # feeds.buildinfo 附带——记录实际使用的 feed commit；基础镜像阶段仅官方 feed）。
+          # feeds.buildinfo 附带——记录实际使用的 feed commit；官方 + passwall_packages 钉版）。
           # v25.12.6 include/image.mk:339 Image/Manifest 把清单写成
           #   $(BIN_DIR)/$(IMG_PREFIX)$(if $(PROFILE_SANITIZED),-$(PROFILE_SANITIZED)).manifest
           # multi-profile 下 PROFILE 为空则无设备后缀（如 openwrt-mediatek-filogic.manifest），

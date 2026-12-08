@@ -1,76 +1,188 @@
 # RAX3000M PassWall 代理集成与编译侧约定
 
-> 本文只讲**构建侧如何集成 PassWall**，以及切换服务端节点时运行时要对齐的参数。
+> 本文讲**构建侧如何供料 PassWall**、运行时安装路线，以及切换服务端节点时要对齐的参数。
 > 凭据、订阅地址、节点域名一律脱敏，不在仓库中留存。
+>
+> **2026-12-08 状态**：run#19 基础镜像 + 运行时装回已在实机完成并通过金标准验收
+> （PassWall 26.12.1 + sing-box 1.14.8，主节点 JMS VLESS+Reality，出口 IP 双对比通过，
+> google generate_204=204）。当天二次审计后定案 run#20 起「只烤 app 清单缺口三件，
+> app / 核心 / geo 全部运行时」（见 §二/§七）。
 
 ## 一、构建层与运行层解耦
 
-`.config` 和 workflow 只提供“能力”：PassWall feed、xray-core、geo 数据、DNS、时间同步与内核模块。
-它们**不包含**节点地址、UUID、订阅 URL 或协议参数。因此服务端从 VMess+WS 切到
-VLESS+TLS+Vision（方案 D）时，构建层不需要改动；只改 PassWall 里的节点配置即可。
+`.config` 和 workflow 只提供"能力"：feed、辅助小件、DNS、时间同步与内核模块。
+它们**不包含**节点地址、UUID、订阅 URL 或协议参数。因此服务端换节点/换协议时，
+构建层不需要改动；只改 PassWall 里的节点配置即可。
 
-## 二、构建侧已就绪的能力
+PassWall 供给演进（实录见 §七）：
 
-| 能力 | 来源 | 说明 |
+1. run#12/#13：全家 `=m`（只编 .apk 不进镜像，`passwall-apk` artifact 兜底）；
+2. `9533320`：全撤（纯基础镜像优先，缩短构建耗时）；
+3. **2026-12-08（现役）**：先按「缺口小件全烤入」供料，再做二次审计收敛为
+   **只烤 luci-app-passwall 的 LUCI_DEPENDS 缺口三件**（chinadns-ng / dns2socks /
+   tcping，官方 feed 没有）；ipt2socks、geo 数据、app、核心全部走运行时——
+   判据是「装 app 时官方源是否装得到、当前用法是否离不开」。
+
+## 二、构建侧已就绪的能力（run#20+ 现役形态）
+
+| 层 | 内容 | 来源 |
 |---|---|---|
-| PassWall / xray-core | `passwall` + `passwall_packages` feed | arm64 原生；同名包按 feeds 顺序装**官方版本**（首个提供者生效，c091498 构建实证），`luci-app-passwall` 仅第三方主源提供 |
-| geoip / geosite | `v2ray-geoip` / `v2ray-geosite` | 显式勾选；装到 `/usr/share/v2ray/` |
-| 时间同步 | `chrony` | TLS 证书校验依赖准确时间；首启停 `sysntpd` |
-| geo 自动更新 | `zz-rax3000m-passwall` | jsdelivr CDN，每日 4:00；字典序在 PassWall 自带预置之后 |
-| 严格证书校验 | `ca-bundle` | 精简清单已确认保留 |
+| 烤入·底座 | dnsmasq-full（nftset）、kmod-nft-tproxy/-socket/-nat/-tun、kmod-tcp-bbr、kmod-nft-offload | 官方 feed |
+| 烤入·缺口小件 | chinadns-ng / dns2socks / tcping（合计 ~286KB） | `passwall_packages` 钉版 feed `1ad2270`（**官方 feed 无**；三件恰好 = `luci-app-passwall` 26.12.1 `LUCI_DEPENDS` 里官方源装不到的部分） |
+| 运行时·geo 数据（可选） | v2ray-geoip / v2ray-geosite（官方 feed 的 `net/v2ray-geodata` 提供） | 不烤入：`app.sh` 只对 `protocol=_shunt` 分流节点检查 geo；普通 VLESS 的 chnroute 走文本 IP 表；geo 自动更新默认关闭，烤入的快照会**静默过时**。需要时 `apk add v2ray-geoip v2ray-geosite`（2026-12-09 官方源直装实机验证） |
+| 烤入·预置（⚠️ 本路线未生效） | `files/etc/uci-defaults/zz-rax3000m-passwall`：geo 更新源 jsdelivr 换源 + 每日 4:00 cron。**首启时 app 未装 → 脚本自身 guard 退出**，参数不会写入；规则更新需按 §七 第 8 步手动补 | 仓库 `files/` |
+| 运行时·app | luci-app-passwall + luci-i18n-passwall-zh-cn（官方组织 `Openwrt-Passwall` GH release 直发 `25.12+_*.apk`） | 运行时 `apk add --allow-untrusted` |
+| 运行时·核心 | sing-box 裸二进制（sagernet 官方 release arm64-musl；App Update 页可在线拉/升，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀） | 运行时落 `/usr/bin/sing-box` |
+| 烤入·其余 | chrony（TLS 时间前提，境内四源）、ca-bundle（严格证书校验）、BBR+fq_codel sysctl | 官方 feed / `files/` |
 
-## 三、PassWall 节点参数约定（脱敏）
+**二次审计砍掉的两项（2026-12-08 晚，源码级依据）**：
+
+- `ipt2socks`（apk 26KB）：**不在 `LUCI_DEPENDS`**。它只被 app 的 Kconfig 选项
+  `PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy` 在**编译时装进镜像**时
+  `select`，运行时 .apk 清单不含；本路线透明代理由 sing-box 自身
+  REDIRECT/TPROXY 承担，只有「Socks」节点类型才需要它（真要用时从 run#13
+  artifact 装 .apk）。
+- `v2ray-geoip` / `v2ray-geosite`（镜像 ~5.2MB：apk 4.53+0.68MB）：
+  `app.sh` 只在 `protocol=_shunt` 分流节点分支检查 `geoip.dat`/`geosite.dat`；
+  普通 VLESS 节点的 chnroute 分流来自文本 IP 表（`ispip.clang.cn` /
+  `gaoyifan/china-operator-ip`），不依赖 geo 文件。
+  **勘误（2026-12-09 实机）**：geo 自动更新其实是**关闭**的——`0_default_config`
+  里 `geoip_update=0` / `geosite_update=0`，且 `update_week_mode` 未设导致规则更新
+  cron 不写入；所以「首启/每日 4:00 被 jsdelivr 覆盖」不成立，真实情况是烤入的
+  geo 成为**会静默过时的静态快照**。代价仍是约 5.2MB 镜像 + CI 多两个 GitHub
+  release 下载依赖，砍掉的理由不变，只是论据换掉。
+
+按此收敛后镜像预算：run#19 基础镜像 12.50MiB + 三件小件（**实测 xz 增量 0.404MiB**：
+chinadns-ng 511283→399564 / dns2socks 24705→17830 / tcping 65747→5724）≈
+**12.90MiB**，距 fip-fit 28MB 安全线仍有 15MB 余量；相比原方案（+5.2MB geo）省下
+约 40% 体积，且构建阶段少两个 v2fly release 下载。
+
+## 三、PassWall 节点参数约定（脱敏，2026-12-08 实机复核）
 
 > 当前订阅（JMS）的 VLESS 节点为 **VLESS + Reality**；下表为运行时实测字段。
-> 字段名为 PassWall uci 选项（源：`util_xray.lua`/`util_sing-box.lua`），LuCI 表单同名。
+> 字段名为 PassWall uci 选项（源：`util_xray.lua`/`util_sing-box.lua`，装机后可直接
+> `grep` 本地 `/usr/lib/lua/luci/passwall/` 源码复核），LuCI 表单同名。
 
 | 字段 | 取值 | 说明 |
 |---|---|---|
-| 类型 / 核心 | VLESS / **sing-box** | 烤入镜像的 xray-core（26.3.27）低于 luci-app-passwall 26.337 的最低核心要求（26.9.9），**运行时以 sing-box 1.13.21（官方 packages feed，清华镜像可达）替代**；见 §六 |
-| 端口 | `443` | |
-| UUID | 由订阅提供 | 不写入仓库 |
-| 传输 | `tcp` | |
-| flow | `xtls-rprx-vision` | 必填 |
-| TLS | `tls='1'` 且 **`reality='1'`** | stream_security=reality |
-| SNI（serverName） | 订阅提供（`servername`） | Reality 伪装站点，严格校验 |
-| reality_publicKey | 订阅提供（`reality-opts.public-key`） | 必填，缺失握手失败 |
-| reality_shortId | 订阅提供（`reality-opts.short-id`） | 必填 |
-| fingerprint | `chrome` | uTLS 模拟；PassWall 缺省即 chrome |
-| ALPN | 无需显式指定 | Reality 流程不协商 h2（旧基线的 h1.1 约束随普通 TLS 废止） |
-| 主节点引用 | `passwall.@global[0].node` | **新版字段**；旧版 `tcp_node/udp_node` 不再触发代理模式（实测「运行于非代理模式」） |
+| **section 类型** | **`config nodes '<id>'`（复数！）** | ⚠️ 写成 `node`（单数）时 `config_get_type` 不匹配 → 静默「运行于非代理模式」（run#19 实机踩坑；`app.sh get_config()` 判据是 `= "nodes" || = "socks"`） |
+| type | `sing-box` | 该节点用哪个核心跑；sing-box 1.14.8 与 app 26.12.1 实机兼容 |
+| protocol | `vless` | |
+| address / port | 订阅提供 | |
+| uuid | 订阅提供 | 不写入仓库 |
+| transport | `tcp` | |
+| flow | `xtls-rprx-vision` | 必填（Vision） |
+| tls / reality | `'1'` / `'1'` | stream_security=reality |
+| tls_serverName | 订阅 `sni` | Reality 伪装站点，严格校验 |
+| reality_publicKey / reality_shortId | 订阅 `pbk` / `sid` | 必填，缺失握手失败 |
+| fingerprint | `chrome` | uTLS 模拟；缺省即 chrome |
+| 主节点引用 | `passwall.@global[0].node='<id>'` | **新版字段**；旧版 `tcp_node/udp_node` 不再触发代理模式 |
 
 > OpenClash/mihomo 侧的 `client-fingerprint: chrome` 对应 PassWall 的 `fingerprint`
-> 选项（缺省 chrome，可不写）；mihomo 特有字段其余不适用。
+> 选项（缺省 chrome，可不写）。
 
-## 四、验证方法
+## 四、验证方法（金标准，2026-12-08 实测数据）
 
-1. **出口 IP 对比是金标准**：直连查一次出口 IP，走代理查一次；两者不同才证明真实翻墙。
-   `generate_204` 返回 204 只能证明 TCP/TLS 通，不能证明代理生效。
-2. **时间先校准**：证书严格校验依赖系统时间；先确认 `chrony` 已同步。
-3. **回落页检查**：按 `<节点域名>` 访问站点应看到服务端回落内容；
-   这是 VLESS+TLS+fallbacks 的正常形态，不是故障。
-4. **ALPN 核对**：确认协商落在 `http/1.1`；若走 h2 会进入服务端更复杂的 h2c 分流路径。
+1. **出口 IP 对比是金标准**：借 DNS 分流可一次跑双出口——
+   - 境外 IP echo（`api.ipify.org`）走代理 → 应显示**节点服务器 IP**
+     （run#19 实测 = `104.243.16.218`，即 c50s3 节点本尊）；
+   - 国内 IP echo（`myip.ipip.net`，chnlist=direct）→ 应显示**本地 WAN 真实出口**
+     （联通 IPv6）。
+   两者不同才证明真实翻墙；`generate_204` 只证 TCP/TLS 通（作快速探针仍好用，
+   run#19 实测 204）。
+2. **时间先校准**：证书严格校验依赖系统时间；chrony 境内四源已固化（见
+   package-selection §三）。
+3. **回落页检查**：按节点域名访问应看到服务端回落内容——VLESS+TLS+fallbacks 正常形态。
+4. **进程/规则态**：`/tmp/etc/passwall/bin/{sing-box,chinadns-ng}` 在跑 +
+   `nft list table inet passwall` 有 dstnat/mangle 链 + 日志出现
+   「代理 TCP/UDP 使用节点[P2 …]」。
 
 ## 五、变更影响矩阵
 
 | 变更 | 是否改 `.config` / workflow | 是否改运行时 |
 |---|---|---|
 | 换节点地址 / UUID / 端口 | 否 | 是，改 PassWall 节点 |
-| VMess+WS → VLESS+TLS+Vision | 否 | 是，改节点类型/flow/SNI/ALPN |
-| 新增代理核心包 | 是 | 可能需要，且必须同步 workflow 防呆 |
-| geo 更新源变更 | 否 | 是，改 `zz-rax3000m-passwall` |
-| 证书 / 时间同步异常 | 否 | 查 `chrony` 与 `ca-bundle` |
+| VMess+WS → VLESS+TLS+Vision | 否 | 是，改节点类型/flow/SNI |
+| 新增代理核心包 | **是（不允许）**——核心不进构建，走运行时 | 是 |
+| geo 更新源变更 | 否（zz overlay 已 jsdelivr 预置） | 是 |
+| 证书 / 时间同步异常 | 否 | 查 chrony 与 ca-bundle |
+| app 升级 | 否 | App Update 页 / GH release 覆盖装 |
 
-## 六、核心与界面版本错位（2026-12-05 实测发现）
+## 六、核心与界面版本错位（2026-12-05 发现，2026-12-08 最终解）
 
 | 项 | 事实 |
 |---|---|
-| 现象 | PassWall 26.337（luci-app-passwall，passwall feed）生成的 Xray 配置含新语法（`version` 段 / `finalRules`），烤入镜像的 xray-core **26.3.27**（官方 packages feed）校验失败：`this config must be run on version 26.9.9 or higher` → 核心进程起不来，nft 规则把流量 REDIRECT 到无人监听的 1041 端口（流量黑洞，本机 wget 报 Operation not permitted） |
-| 根因 | 同名包多 feed 提供时的取用顺序（§二）：xray-core 取官方版本，luci-app-passwall 取第三方版本——两个 feed 的版本节奏不同步 |
-| 运行时解（已验证） | `apk add sing-box`（官方 packages feed，1.13.21-r1，清华可达）→ 节点 `type` 改 `sing-box` → 全部 Reality 功能实测通过 |
-| 构建侧解（待办） | 三选一：feeds 顺序把 passwall_packages 前置 / .config 显式 provider 选择 / 预置 sing-box 为默认核心。详见 `run11-flash-findings-20261205.md` §四 #3 |
-| 伴生问题 | 构建侧 passwall 两个 feed 的 URL 被烤入运行时 `/etc/apk/repositories.d/distfeeds.list`，但清华镜像无此二 feed → 每次 apk 操作双 404 警告（不影响官方源功能），预置中应删除 |
+| 现象 | passwall feed 的 luci-app-passwall 生成的 Xray 配置含新语法（`version` 段/`finalRules`），官方 packages feed 的 xray-core 版本落后 → 核心校验失败起不来 → nft 规则 REDIRECT 到无人监听端口（流量黑洞，本机 wget 报 Operation not permitted） |
+| 根因 | 同名包多 feed 供体时的取用顺序：xray-core 取官方版本、app 取第三方版本——两个 feed 版本节奏不同步 |
+| ❌ 官方 apk 路线（2026-12-08 实证死路） | 官方 `sing-box` 包**硬依赖 kmod-inet-diag**，而上游 25.12 内核 `CONFIG_INET_DIAG is not set`（generic config-6.12 实证）→ 官方全源无此包 → 依赖解析必败（full/tiny 两变体同款 DEPENDS）；`apk add --force-broken-world` 是**静默空转**（world 记名、零文件落地，实机实证），勿用 |
+| ✅ 最终解（已验收） | **sagernet 官方裸二进制**（sing-box-1.14.8-linux-arm64-musl.tar.gz，静态无内核耦合）：落 `/usr/bin/sing-box` 即被 app 识别（`global_app.sing_box_file` 默认路径）；PassWall「App Update」页可在线拉/升 |
+| 伴生问题 | GH release 的 app .apk 依赖表完整（dns2socks/tcping/chinadns-ng 在列）——run#20 起烤入后 apk 依赖解析自动满足，app 可一条命令直装 |
 
-## 七、合规
+## 七、运行时安装实录（2026-12-08 run#19，可直接照抄的配方）
+
+前置：run#20+ 镜像已烤入三件缺口件（chinadns-ng / dns2socks / tcping），第 ① 步跳过。
+
+1. **缺口小件**：run#20+ 镜像已烤入，跳过。老镜像（run#19 及以前）从
+   `passwall-apk` artifact（run#13，与烤入同源同版）取 chinadns-ng / dns2socks /
+   tcping（+ 仅 Socks 节点需要的 ipt2socks）`.apk` → `scp -O` 上机。
+   ⚠️ scp 多文件时 Windows 反斜杠路径会成为远程文件名——逐个传 + 显式远程名。
+2. **geo 数据（可选）**：`apk add v2ray-geoip v2ray-geosite`（官方源直装）。只有
+   `_shunt` 分流节点 / geoview 规则需要；单 VLESS 节点可不装（chnroute 走文本表）。
+3. **app + i18n**：GH release（`Openwrt-Passwall/openwrt-passwall`，tag `26.12.1-1`）
+   的 `25.12+_luci-app-passwall-*.apk` + `25.12+_luci-i18n-passwall-zh-cn-*.apk` → 上机。
+4. **一条事务安装**（其余依赖官方源自动补齐：coreutils 系/curl/ip-full/lua/
+   luci-compat/luci-lib-jsonc/libuci-lua/microsocks/resolveip/lyaml；ip-full 顶替
+   ip-tiny，ddns-scripts 的 `ip` 虚拟依赖由 ip-full 继续满足）：
+   `apk add --allow-untrusted /tmp/luci-app-passwall-*.apk /tmp/luci-i18n-*.apk`
+5. **核心**：sagernet release 二进制 → `/usr/bin/sing-box`（chmod 755；busybox 无
+   `install` 命令用 cp+chmod）；或 LuCI「App Update」页在线下载。
+6. **重启 rpcd**（新 ACL）+ **uhttpd reload**（新菜单）——app 自更新脚本
+   `luci_update.sh` 同款逻辑。
+7. **配置**：LuCI「服务→PassWall」导入订阅（base64 URI 原生支持），或 uci 直接建
+   `nodes` 节点（字段表见 §三）+ `@global[0].node` + `enabled='1'` → restart。
+8. **补规则自动更新**（⚠️ run#20+ 装机必做，2026-12-09 实机定案）：`files/` 的
+   `zz-rax3000m-passwall` 只在**首启**执行，而本路线 app 是运行时装的——首启时
+   `passwall` 配置不存在，脚本被自己的 guard `exit 0` 跳过，`update_week_mode` 从未
+   写入，`/etc/crontabs/root` 为空，于是 **chnroute/chnlist/gfwlist 从不自动更新**
+   （实机佐证：geoip_url 仍是默认 github 源、规则文件 mtime 停在 1970）。补一次即可
+   （`app.sh start_crontab()` 依 `update_week_mode` 写 cron 行）：
+   ```sh
+   uci set passwall.@global_rules[0].update_week_mode=7   # 7=每天
+   uci set passwall.@global_rules[0].update_time_mode=4:00
+   uci commit passwall
+   /etc/init.d/passwall restart
+   ```
+   之后 `/etc/crontabs/root` 出现 `0 4 * * * setsid lua .../rule_update.lua log all cron`。
+   手动先跑一次：`lua /usr/share/passwall/rule_update.lua log all cron`
+   （⚠️ 第二个参数只认逗号分隔的规则名 `chnroute,chnlist,...`，传 `all` 且不带
+   `cron` 会因开关全 0 直接早退；带 `cron` 才回落到 uci 开关）。
+9. **验收**：§四金标准。
+
+**装机四坑（全部踩过）**：
+- `kmod-inet-diag` 官方全源真空（见 §六）；
+- `--force-broken-world` 静默空转——装不上就是装不上，别指望它；
+- 节点 section 类型必须 `nodes` 复数（见 §三）；
+- scp 多文件 + Windows 反斜杠路径 = 远程文件名劫持（见第 ① 步）。
+
+**2026-12-09 实机复核（离线做不到的部分，全部通过）**
+
+| 验证项 | 方法 | 结果 |
+|---|---|---|
+| 无 geo / 无 ipt2socks 能否启动 | `apk del v2ray-geoip v2ray-geosite ipt2socks` → restart | sing-box + chinadns-ng 在跑、nft 13 行、出口 `152.70.100.0`、google 204 |
+| 冷启动（run#20 首启态） | `reboot` 后不干预 | uptime 2min 即 sing-box 起、代理/直连分离正常、规则与 cron 在 overlay 存活 |
+| 三件 keeper 版本对齐 | `apk info -a` | `chinadns-ng-2025.08.09-r1` / `dns2socks-2.1-r3` / `tcping-0.3-r1` = run#13 artifact 同名同版（钉版 feed `1ad2270` 编出来就是这三件） |
+| geo 官方源直装 | `apk add v2ray-geoip v2ray-geosite` | 装回 `202610050438-r1` / `20261009101206-r1`，`/usr/share/v2ray` 恢复 |
+| ipt2socks 兜底路径 | run#13 artifact apk + `--allow-untrusted` | `/usr/bin/ipt2socks` 132024B 恢复 |
+| 规则更新链路 | `rule_update.lua log all cron` | gfwlist 4484 / chnroute 4578 / chnroute6 1910 / chnlist 108115 条，geo 被正确跳过；jsdelivr 从路由器可达 |
+| App Update 在线升级 | 拉 api-cache JSON → 下 arm64-musl asset → 解包运行 | JSON 338664B（`tag_name: v1.14.8`）；asset 30104029B；二进制 `sing-box 1.14.8 / go1.26.11 / with_musl` 可运行（未替换现网，最新版即当前版） |
+
+⚠️ 规则更新期间代理会**短暂下线**（实测中途出口回落到直连 `23.106.129.49`，规则
+更新完自动重启服务后恢复）——所以把定时更新放在凌晨 4:00 是合适的。
+
+**实机验收存档（run#19）**：230 包、overlay 45.7M/85.3M（57%；大头 sing-box 83M
+未 strip + geo 24.4M，将来紧张可换裁剪版或烤入 squashfs）、passwall boot enabled、
+6 VLESS 节点（n1–n6）+ 主节点 n2、代理/直连出口 IP 分离（§四）。
+
+## 八、合规
 
 以上仅用于自有测试环境的运维与固件维护；实际使用请遵守相关法律法规。

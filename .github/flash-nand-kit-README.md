@@ -47,10 +47,17 @@ uboot 菜单直刷 sysupgrade = 无 rootfs_data overlay（无配置无网络，2
 ## 瘦镜像说明
 
 sysupgrade 只含官方默认包集 + LuCI + ddns/upnp（预算 ≈20MB，fip-fit 大卷安全线 ≤28MB）。
-2026-12-08 起基础镜像阶段**不编 PassWall**：不追加第三方 feed、不发布 `passwall-apk`
-artifact。代理能力后续以运行时安装方式恢复；历史 `=m` 清单与 feed 钉版记录见仓库
-`docs/rax3000m-proxy-integration.md` 与 git 历史（119c9a8）。dnsmasq-full 与
-kmod-nft-tproxy/kmod-tun 仍烤入，为运行时装代理省去包替换与内核依赖调试。
+**PassWall 供给分层（2026-12-08 晚二次审计定案）**：镜像只烤官方源没有、且
+luci-app-passwall 的 `LUCI_DEPENDS` 离不开的三件（chinadns-ng / dns2socks /
+tcping，`passwall_packages` 钉版 feed `1ad2270` 供料，~286KB）——运行时装机不再
+需要历史 `passwall-apk` artifact 兜底；ipt2socks（仅 Socks 节点需要）、geo 数据
+（`apk add v2ray-geoip v2ray-geosite` 一条命令，官方源直装已实机验证）、app
+（GH release .apk，官方组织 Openwrt-Passwall 直发）与核心（sagernet 官方二进制 /
+App Update 页在线拉取）全部走运行时。dnsmasq-full 与 kmod-nft-tproxy/kmod-tun
+仍烤入底座（省去 dnsmasq 包替换与内核依赖调试）。完整配方与四坑实录见仓库
+`docs/rax3000m-proxy-integration.md` §七（2026-12-09 七项实机复核全通过，含无 geo/
+ipt2socks 冷启动、geo 官方源直装、规则更新链路、App Update 下载链路）；历史 `=m`
+清单与 feed 钉版记录见 git 历史（119c9a8）。
 
 ## 溯源
 

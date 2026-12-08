@@ -59,7 +59,7 @@
 | NTP | `chrony` 在运行，busybox `sysntpd` 已停用 |
 | 无线 | radio 与 SSID 两层 `disabled=0`（默认开放网络，按需在 LuCI 配加密） |
 | dropbear | 取消 `DirectInterface` 绑定，监听全接口，22 端口可达 |
-| PassWall | `/etc/config/passwall` 完整骨架存在；geo 源为 jsdelivr，每日 4:00 更新 |
+| PassWall | `/etc/config/passwall` 完整骨架存在；⚠️ 规则更新 cron 未写入（zz 预置在首启被跳过），装机后按 `proxy-integration.md` §七 第 8 步补 |
 | 内核参数 | `sysctl net.ipv4.tcp_congestion_control` = `bbr`，`net.core.default_qdisc` = `cake` |
 | 流量卸载 | `flow_offloading` / `flow_offloading_hw` / `packet_steering` = **开**（99-custom #7 预置，mzwrt 同款 MTK 硬件转发；OpenWrt 原生默认关）。验收：`uci show firewall.@defaults[0] | grep flow` 双 `1`、`uci get network.globals.packet_steering` = `1`。DIRECT 流吃 MT7981 PPE 硬件转发，代理流不走 offload 属正常（双路径设计） |
 
