@@ -11,12 +11,14 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #   - GitHub Release 发布：与 uboot.yml 同口径，只发 artifact（不公开分发固件）；
 #   - /mnt 大盘工作区与 config 独立仓库：单仓库单设备，复杂度不值；
 #   - DCW 黑名单列表（libdcw* / br-netfilter 等）：本 .config 不含这些包，无对象可禁。
-#     但其「二次 defconfig」机制本身已采纳（见 Defconfig 步）：run#14 实证
-#     OPENSSL_ENGINE 会被 25.12 defconfig 回填，靠二次钉线保持关闭。
+#     但其「defconfig → sed → defconfig → 再 sed」机制本身已采纳（见 Defconfig 步）：
+#     run#14/#15 实证 OPENSSL_ENGINE 会被 25.12 defconfig 回填，漏掉最后一次 sed
+#     会在 Verify 步红；排障时对照 mzwrt 同版本脚本，见 docs/build-troubleshooting.md。
 #
 # 瘦镜像铁律（run #12/#13，.config 头注详证）：
 #   - sysupgrade ≤28MB（fip-fit 大卷挂死线：22.56/28.25MiB 实证安全，48/65MB 挂死）；
-#   - PassWall 全家 =m：只编 .apk 不进镜像，随 passwall-apk artifact 运行时安装。
+#   - 2026-12-08 起基础镜像阶段不编 PassWall：不追加第三方 feed、不编 =m apk、
+#     不发布 passwall-apk artifact——减少上游漂移面与构建耗时，先把基础镜像跑通。
 #
 # Flash-NAND kit 产物形态（对号入座 mzwrt Flash-NAND 刷机四步）：
 #   ① preloader（bl2.html）→ kit 的 nand-ddr4-preloader.bin（本机 DDR4）
@@ -93,34 +95,13 @@ jobs:
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # PassWall 第三方 feed（run #12 起用途变化：镜像不烤 PassWall，只编 .apk 随
-      # artifact 发布，运行时 scp + apk add 本地安装——findings §6.2）。
-      # .config 里 passwall 系全部 =m（编包不进 rootfs），feed 仍须 setup+install。
-      # 用 echo 而非 heredoc，避免 YAML 缩进污染 feed 行。openclash 已按用户拍板弃用。
-      # 源：Openwrt-Passwall/openwrt-passwall（官方组织账号，原 xiaorouji 迁移后，
-      # 2026-11-29 git ls-remote 验证 9f703eb）+ openwrt-passwall-packages（1ad2270）。
-      # 注意：原 xiaorouji/openwrt-passwall 主源已删除（404），不可再用。
-      #
-      # ⚠️ 故障史（2026-12-03 run #9，main @ 0e8ff29）：passwall_packages 未钉死，
-      #   feed 上游把 v2ray-plugin 升到 5.57.0（go.mod 要求 go>=1.26.11），而 OpenWrt
-      #   v25.12.6 基座的 golang host 包仅 go 1.26.9（GOTOOLCHAIN=local 禁自动下载），
-      #   → v2ray-plugin 编译失败，exit 2（make -j 与回退 make -j1 V=s 同点栽跟头）。
-      #   该包由 luci-app-passwall 默认依赖拉入，非用户显式勾选；run #3（11-29 07:01）
-      #   在 5.57.0 更新（11-29 15:58）之前构建成功，可证为上游漂移而非仓库配置错。
-      #   修复：钉死两个 feed 到已验证良构 commit（复现 run #3 成功态、构建可复现、
-      #   并对 xray-core/sing-box/xray-plugin 等同喂 Go 包未来漂移免疫）。
-      #   ⚠️ 语法铁律（scripts/feeds 解析逻辑）：`;` 后接【分支名】（git clone --branch），
-      #   【^】后接【commit 完整 sha】（git fetch origin <sha> + checkout，detached HEAD）。
-      #   钉 commit 必须用 ^<完整sha>（与 v25.12.6 官方 feeds.conf.default 同款写法）；
-      #   写成 `;commit=<sha>` 会被当分支名 → fatal: Remote branch commit=... not found，
-      #   feeds update 全挂（run #10 教训，2026-12-03）。
-      #     passwall           → 9f703eb086befab2c980372ee7d000445baf825c（luci-app-passwall 26.11.23）
-      #     passwall_packages  → 1ad22706a9377880628a6fd334c6a20298d1281e（v2ray-plugin 5.49.0）
-      - name: Setup feeds (official + PassWall)
+      # 官方 feed 默认（feeds.conf.default 自带）。2026-12-08 起基础镜像阶段
+      # 不再追加 PassWall 第三方 feed：不编代理包，减少 feeds update 耗时与上游漂移面。
+      # 历史故障与恢复方法（feed 钉版 ^sha 语法、v2ray-plugin Go 版本漂移）见
+      # docs/build-troubleshooting.md；原钉版记录保留在 git 历史 119c9a8 版 build.yml。
+      - name: Setup feeds (official only)
         working-directory: openwrt
         run: |
-          echo "src-git passwall https://github.com/Openwrt-Passwall/openwrt-passwall.git^9f703eb086befab2c980372ee7d000445baf825c" >> feeds.conf.default
-          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -132,44 +113,45 @@ jobs:
       #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
       # 预置内容（run #12 增补 rc.local 后共四份）：
       #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.3.1/24
-      #     （2026-12-05 定编）、apk 源切清华 + 过滤 passwall feed 行（25.12 默认
+      #     （2026-12-05 定编）、apk 源切清华 + 过滤历史 passwall feed 行（25.12 默认
       #     apk，源文件是 /etc/apk/repositories.d/distfeeds.list）、时区、
       #     chrony 接管 NTP、无线默认开启、dropbear 解绑接口；
-      #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 更新源换
-      #     jsdelivr CDN + 每日自动更新（zz- 保证字典序在 PassWall 自带的
-      #     luci-app-passwall uci-defaults 之后，否则其默认配置骨架不会生成）；
+      #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 源预置，
+      #     基础镜像阶段首启自适应跳过（配置不存在则 exit 0 自删），装包后靠 rc.local 生效；
       #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + cake qdisc
       #     （/etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）；
       #   files/etc/rc.local —— dnsmasq/network 时序护栏（等 br-lan 就绪后重启
-      #     dnsmasq 一次）+ PassWall geo 更新源幂等预置（适配「后装包」场景，
-      #     uci-defaults 路线在瘦镜像下失效：首启时 passwall 不存在）。
+      #     dnsmasq 一次）+ PassWall geo 更新源幂等预置（后装包场景每次开机生效）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
 
-      # mzwrt 同款二次钉线。依据：mzwrt-25-12 rax3000m-openwrt.yml「Configuration
-      #   Customization」注释原话——「25.12 实测：个别 feed 包可能在 defconfig 后被
-      #   重新勾上」；run#14 实证我方同样中招（.config 显式
-      #   「# CONFIG_OPENSSL_ENGINE is not set」经一次 defconfig 被回填 =y，
-      #   Verify 门禁 1 分钟红）。机制：首次 defconfig → sed 钉回 not set →
-      #   二次 defconfig → 复验仍为 y/m 则报错并打印现场（= 有 select 强制，
-      #   属上游/feed 漂移，需人工评估）。
+      # mzwrt 同款钉线，2026-12-08 修正（对照 mzwrt-25-12 rax3000m-openwrt.yml
+      #   第 128-156 行）。依据：上游 Config.in 的 OPENSSL_ENGINE 是 `default y`，
+      #   每次 make defconfig 都会回填；run#14 一次钉线失败，run#15 漏了
+      #   【第二次 defconfig 之后的 sed】导致 Verify 步红。
+      #   铁律：最后一次写 .config 的必须是 sed，之后不能再跑 defconfig。
+      #   同时照 mzwrt 把 kmod-cryptodev / kmod-crypto-user 列入黑名单，从内核
+      #   模块源头绕开 /dev/crypto 路径（本 .config 无对应依赖，安全）。
       - name: Defconfig (two-pass pin)
         working-directory: openwrt
         run: |
           set -euo pipefail
-          make defconfig
-          pins=(
+          blacklist=(
             CONFIG_OPENSSL_ENGINE
+            CONFIG_PACKAGE_kmod-cryptodev
+            CONFIG_PACKAGE_kmod-crypto-user
           )
-          for sym in "${pins[@]}"; do
+          make defconfig
+          for sym in "${blacklist[@]}"; do
             sed -i "s/^${sym}=.*/# ${sym} is not set/" .config
             grep -q "^# ${sym} is not set$" .config || echo "# ${sym} is not set" >> .config
           done
           make defconfig
-          for sym in "${pins[@]}"; do
+          for sym in "${blacklist[@]}"; do
+            sed -i "s/^${sym}=.*/# ${sym} is not set/" .config
             if grep -q "^${sym}=y" .config || grep -q "^${sym}=m" .config; then
-              echo "::error::${sym} 钉线失败：二次 defconfig 后仍为 y/m——有 select 在强制它（上游/feed 漂移），需人工评估"
+              echo "::error::${sym} 钉线失败：最后一次 sed 后仍为 y/m（上游/feed 漂移或 Kconfig select 强制），需人工评估"
               grep -E "^${sym}=|^# ${sym} is not set" .config || true
               exit 1
             fi
@@ -182,12 +164,12 @@ jobs:
       # run #12 校验集（2026-12-05 随瘦镜像调整）：
       #   1) 设备符号 cmcc_rax3000m——防 profile 回退；
       #   2) luci=y——瘦镜像新增烤入（web 界面）；
-      #   3) dnsmasq-full=y——PassWall 运行时装的硬依赖，且避免运行时包替换；
+      #   3) dnsmasq-full=y——nftset 支持，且避免后续运行时装代理时的 dnsmasq 包替换；
       #   4) USE_APK——apk 模式下 base-files 才生成 /etc/apk/repositories.d/distfeeds.list，
       #      换源脚本的 sed 目标依赖该文件存在；
       #   5) kmod-tcp-bbr——裸内核符号会被 defconfig 静默丢弃，必须 kmod 包；
-      #   6) luci-app-passwall=m / v2ray-geoip=m——artifact 路径保证：=y 会撑爆
-      #      瘦镜像，丢失（未选中）则 passwall .apk 不产出。
+      # 2026-12-08 撤出：原第 6) 项 luci-app-passwall=m / v2ray-geoip=m 门禁随
+      #   PassWall 构建一并移除；基础镜像阶段不再产出 passwall-apk artifact。
       # 2026-12-06 增补：主路由身份烤入项（对比文档 §六 四问拍板）ddns/upnp。
       # 2026-12-07 增补（kit 重构）：TARGET_ROOTFS_INITRAMFS——Flash-NAND kit 的
       #   recovery 件（initramfs-recovery.itb）产出前提。mediatek 因 USES_INITRAMFS
@@ -205,7 +187,7 @@ jobs:
             || { echo '::error::luci 丢失：瘦镜像必须烤入 web 界面（检查 .config 的 luci 段）'; exit 1; }
           echo 'OK: luci 已选（web 界面烤入）'
           grep -q '^CONFIG_PACKAGE_dnsmasq-full=y' .config \
-            || { echo '::error::dnsmasq-full 丢失：PassWall 运行时装的硬依赖（nftset），且烤入可避免运行时 dnsmasq 包替换中断 DNS'; exit 1; }
+            || { echo '::error::dnsmasq-full 丢失：nftset 支持（后续装代理需要），且烤入可避免运行时 dnsmasq 包替换中断 DNS'; exit 1; }
           echo 'OK: dnsmasq-full 已选'
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
@@ -220,12 +202,6 @@ jobs:
           grep -q '^CONFIG_PACKAGE_ip-full=y' .config \
             && { echo '::error::ip-full 被回填 =y：与 ip-tiny 冲突（检查 DEFAULT 注入与 not set 写法）'; exit 1; } || true
           echo 'OK: ip-tiny（ip-full→ip-tiny 精简生效）'
-          grep -q '^CONFIG_PACKAGE_luci-app-passwall=m' .config \
-            || { echo '::error::luci-app-passwall 不是 =m：瘦镜像路线必须 =m（只编 .apk 不进镜像）；=y 会撑爆镜像，未选中则 artifact 断供'; exit 1; }
-          echo 'OK: luci-app-passwall =m（artifact 路径）'
-          grep -q '^CONFIG_PACKAGE_v2ray-geoip=m' .config \
-            || { echo '::error::v2ray-geoip 不是 =m：geo 数据随 artifact 发布（=y 会把 ~15MB 数据烤进瘦镜像）'; exit 1; }
-          echo 'OK: v2ray-geoip =m（artifact 路径）'
           grep -q '^CONFIG_PACKAGE_ddns-scripts=y' .config \
             || { echo '::error::ddns-scripts 丢失：主路由身份烤入项（DDNS 远程生命线，重刷丢失=失联窗口）'; exit 1; }
           echo 'OK: ddns-scripts 已选（主路由烤入）'
@@ -239,7 +215,7 @@ jobs:
             || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
           echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
           grep -q '^# CONFIG_OPENSSL_ENGINE is not set' .config \
-            || { echo '::error::OPENSSL_ENGINE 未锁定关闭（MTK /dev/crypto 不稳路径规避失效）——Defconfig 步二次钉线失效，有 select 在强制它，查该步打印的现场'; exit 1; }
+            || { echo '::error::OPENSSL_ENGINE 未锁定关闭（MTK /dev/crypto 不稳路径规避失效）——Defconfig 步钉线失效：最后一次 sed 之后又被改写，或上游 default/select 漂移；对照 mzwrt 第 128-156 行与该步打印的现场'; exit 1; }
           echo 'OK: OPENSSL_ENGINE 显式关闭（mzwrt 同款，二次钉线保持）'
           grep -q '^CONFIG_OPENSSL_WITH_DEPRECATED=y' .config \
             || { echo '::error::OPENSSL_WITH_DEPRECATED 丢失：engine 关闭后 deprecated API=y 是与官方 feed 包的兼容垫（mzwrt 同款校验），上游默认漂移需在 .config 显式补写'; exit 1; }
@@ -291,7 +267,7 @@ jobs:
           echo 'OK: 三件套 + 官方链 fip 四件齐'
 
           # 溯源件（归档原则：可刷镜像 + manifest + sha256sums + config.buildinfo；
-          # feeds.buildinfo 附带——记录钉死 feed 的实际 commit）。
+          # feeds.buildinfo 附带——记录实际使用的 feed commit；基础镜像阶段仅官方 feed）。
           for f in manifest sha256sums config.buildinfo feeds.buildinfo; do
             test -e "$OUT/$f" || { echo "::error::溯源件缺失：$f"; exit 1; }
             cp "$OUT/$f" "$KIT/"
@@ -330,34 +306,10 @@ jobs:
           if [ "$MB" -gt 30 ]; then echo "::error::recovery ${MB}MB 超过 30MB 硬上限（RAM 装载截断风险）；检查是否误开大包烤入"; exit 1; fi
           if [ "$MB" -gt 24 ]; then echo "::warning::recovery ${MB}MB 已超 24MB 警戒线（>22.6MiB 实证值向上逼近截断区）"; fi
 
-      # PassWall .apk 收集（run #12 新增）：=m 包产物落在 bin/packages/<arch>/<feed>/
-      # 目录（按 feed 名分目录）；官方 feed 里编出的 sing-box/geo 也一并收集——
-      # 运行时安装清单（findings §6.2）：
-      #   scp -O passwall-apk/*.apk root@192.168.3.1:/tmp/
-      #   apk add ./passwall-apk 依赖件 && apk add ./luci-app-passwall-*.apk
-      #   （核心 sing-box 官方源也可直接 apk add；geo 离线首装用 artifact 版）
-      - name: Collect PassWall apks
-        run: |
-          mkdir -p passwall-apk
-          find openwrt/bin/packages -path '*passwall*' -name '*.apk' -exec cp -v {} passwall-apk/ \;
-          find openwrt/bin/packages -name 'sing-box-*.apk'  -exec cp -v {} passwall-apk/ \;
-          find openwrt/bin/packages -name 'v2ray-geo*.apk'  -exec cp -v {} passwall-apk/ \;
-          echo "=== passwall apk 集合 ==="
-          ls -lh passwall-apk/
-          [ -e passwall-apk/luci-app-passwall-*.apk ] || { echo '::error::luci-app-passwall .apk 未产出（passwall feed 失效或 =m 丢失）'; exit 1; }
-
       - name: Upload Flash-NAND kit artifact
         uses: actions/upload-artifact@v4
         with:
           name: rax3000m-flash-nand-kit
           path: flash-nand-kit/
-          retention-days: 90
-          if-no-files-found: error
-
-      - name: Upload PassWall apk artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: passwall-apk
-          path: passwall-apk/
           retention-days: 90
           if-no-files-found: error

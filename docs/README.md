@@ -11,9 +11,9 @@
 | 目标 | 落地实现 | 状态 |
 |---|---|---|
 | 现役 uboot（fip-fit，bl-mt798x 2023-09）可刷入 | 瘦镜像 ≤28MiB 铁律（fip-fit 大卷挂死实证域），`build.yml` 体积门禁站岗 | ✅ 已实现（run#12 起） |
-| 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 全家 `=m` 只编 `.apk` 不进镜像 | ✅ 已实现（run#12/#13） |
-| 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（规避 MTK /dev/crypto 不稳路径；25.12 defconfig 会回填，靠 build.yml 二次钉线保持，run#14 实证） | ✅ 2026-12-08 加入（随 run#15 生效） |
-| 最终可运行科学上网 | PassWall（sing-box 单核心）运行时安装路线：`passwall-apk` artifact + dnsmasq-full/kmod 预置 + geo 源 jsdelivr 预置 | ✅ 已实现（run#12 起），待实机验收 |
+| 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 构建链路 2026-12-08 撤出，先跑通基础镜像、缩短构建耗时 | ✅ 已实现（run#12/#13；12-08 撤 PassWall） |
+| 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（规避 MTK /dev/crypto 不稳路径；25.12 defconfig 会回填，靠 build.yml 的 defconfig→sed→defconfig→再 sed 保持） | ⏳ 2026-12-08 加入；run#15 失败，钉线已修，待修复后首次成功构建验证 |
+| 最终可运行科学上网 | 基础镜像阶段不编 PassWall；保留 dnsmasq-full / nft 内核依赖 / geo 源预置作为运行时安装底座，待基础镜像跑通后按 `rax3000m-proxy-integration.md` 回补 | ⏸ 构建链路已撤出，待恢复 |
 | 后续尝试更新 bl-mt798x 系 uboot | 预编译备件已入库 `download/bl-mt798x-20241115/`（754,817 B，`666bd804…`，未刷入）；换装通道与铁律见其 README；自构建路线 `uboot.yml` | ⏸ 备件就位，待串口在位实测 |
 
 参考来源与差异结论见 `rax3000m-flash-and-upgrade.md` §八、mzwrt 双仓库对比记录（git log 2026-12-07/08）。
@@ -22,7 +22,8 @@
 
 | 文档 | 内容 | 适用场景 |
 |---|---|---|
-| [rax3000m-build-notes.md](rax3000m-build-notes.md) | **构建流水线与防呆**：workflow 步骤、apt 加固、feeds、defconfig 五项校验、rootfs overlay、产物与溯源 | 改构建 / 查 CI 失败 / 理解 defconfig |
+| [build-troubleshooting.md](build-troubleshooting.md) | **构建失败排查最佳实践**：同版本同布局项目对照法（mzwrt）、OPENSSL_ENGINE 钉线案例、feed 钉版语法、门禁清单 | CI 红灯 / 改构建前 / 复盘失败 |
+| [rax3000m-build-notes.md](rax3000m-build-notes.md) | **构建流水线与防呆**：workflow 步骤、apt 加固、feeds、defconfig 校验、rootfs overlay、产物与溯源 | 改构建 / 查 CI 失败 / 理解 defconfig |
 | [rax3000m-package-selection.md](rax3000m-package-selection.md) | **包选择解读**：PassWall/xray、apk、geo、chrony、BBR/cake、LuCI 中文化、为什么不做 K2P 式精简 | 增删包 / 换 feed / 审计 .config |
 | [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：Flash-NAND kit 产物映射、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
 | [rax3000m-proxy-integration.md](rax3000m-proxy-integration.md) | **PassWall 代理集成**：feed 与包、geo 预置、VLESS+TLS+Vision 参数约定、验证方法 | 配节点 / 排障 / 切换订阅 |
@@ -36,9 +37,9 @@
 | 底座 | OpenWrt `v25.12.6`（`git clone --depth 1 -b v25.12.6`） |
 | 包管理 | apk：`CONFIG_USE_APK=y` + `CONFIG_PACKAGE_apk-mbedtls=y` |
 | 关键 profile | `CONFIG_TARGET_MULTI_PROFILE=y`、`CONFIG_TARGET_PER_DEVICE_ROOTFS=y` |
-| 第三方 feed | `passwall` + `passwall_packages`（追加到 `feeds.conf.default` 末尾） |
+| 第三方 feed | 无（2026-12-08 起基础镜像仅用官方 feed；历史 PassWall 钉版见 git 历史 119c9a8） |
 | 首启 LAN | `192.168.3.1`（2026-12-05 定编） |
-| CI 产物 | artifact `rax3000m-flash-nand-kit`（Flash-NAND 三件套 + 官方链 fip + 溯源件）+ `passwall-apk`，保留 90 天 |
+| CI 产物 | artifact `rax3000m-flash-nand-kit`（Flash-NAND 三件套 + 官方链 fip + 溯源件），保留 90 天 |
 | 编译超时 | 330 分钟（GitHub 6 小时硬上限内留余量；实际全量构建约 3.5 小时量级） |
 
 ## 脱敏说明

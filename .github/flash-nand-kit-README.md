@@ -42,20 +42,14 @@ uboot 菜单直刷 sysupgrade = 无 rootfs_data overlay（无配置无网络，2
 ## 瘦镜像说明
 
 sysupgrade 只含官方默认包集 + LuCI + ddns/upnp（预算 ≈20MB，fip-fit 大卷安全线 ≤28MB）。
-PassWall 全家为 `=m`：编好 `.apk` 随 **`passwall-apk` artifact** 发布，**运行时**安装：
-
-```sh
-scp -O passwall-apk/*.apk root@<LAN>:/tmp/
-apk add /tmp/chinadns-ng-*.apk /tmp/dns2socks-*.apk /tmp/sing-box-*.apk /tmp/v2ray-geo*.apk
-apk add /tmp/luci-app-passwall-*.apk
-```
-
-geo 离线首装件（v2ray-geoip/geosite）也在 passwall-apk 里；在线更新源已由 rc.local
-幂等预置为 jsdelivr CDN。核心 sing-box 亦可直接官方源 `apk add sing-box`（清华可达）。
+2026-12-08 起基础镜像阶段**不编 PassWall**：不追加第三方 feed、不发布 `passwall-apk`
+artifact。代理能力后续以运行时安装方式恢复；历史 `=m` 清单与 feed 钉版记录见仓库
+`docs/rax3000m-proxy-integration.md` 与 git 历史（119c9a8）。dnsmasq-full 与
+kmod-nft-tproxy/kmod-tun 仍烤入，为运行时装代理省去包替换与内核依赖调试。
 
 ## 溯源
 
 - `manifest` / `sha256sums` / `config.buildinfo` / `feeds.buildinfo`：OpenWrt 构建原生溯源件
-  （`sha256sums` 覆盖 bin/targets 全量；`feeds.buildinfo` 记录钉死的 passwall feed commit）
+  （`sha256sums` 覆盖 bin/targets 全量；`feeds.buildinfo` 记录实际使用的 feed commit）
 - `kit-sha256sums.txt`：本 kit 文件指纹（GNU sha256sum 格式，在 kit 目录内 `sha256sum -c` 验证）
 - 构建参数：OpenWrt v25.12.6 + 仓库根 `.config` + `files/` overlay（commit / run 号见 README 首行）
