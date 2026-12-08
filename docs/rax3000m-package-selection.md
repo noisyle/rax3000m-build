@@ -84,8 +84,11 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
   DIRECT 流吃 PPE 硬件转发，代理流不走 offload（走内核 BBR）属正常。
 - sysctl 侧（`99-rax3000m-tuning.conf` mzwrt 同款段）：conntrack 32768（省 ~10MB）、
   min_free_kbytes 16MB 水位、TCP 窗口 8MB、`slow_start_after_idle=0`（跨境长肥管道）。
-- **与 mzwrt 的偏差点**：qdisc 用 **cake**（本仓库 K2P run#8 实证选择），mzwrt 用 fq_pie
-  ——两者皆合理，不随。
+- **qdisc 偏差点更新（2026-12-08 run#19 实机核验）**：qdisc 沿用 **fq_codel**——
+  原 cake 方案的载体 `kmod-sched-cake` 由 sqm-scripts 带入，而 sqm 已随 PassWall
+  构建撤出；写 cake 在无模块时 **ENOENT 且 busybox sysctl -p 会中止后续全部行**
+  （实机实证：cake 之后 fastopen/mtu_probing/conntrack/rmem/wmem 全没生效）。
+  修正 = qdisc 行移至文件末尾 + 改 fq_codel；重装 sqm 时回 cake。
 - 待评估（未实施）：`wpad-openssl` 换装（WPA3/802.11r 全量功能，mzwrt 同款；当前
   开放网络场景无需求，上 WPA3 时再评估）。
 
