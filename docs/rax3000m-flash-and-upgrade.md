@@ -89,8 +89,8 @@
 
 | 项 | 事实 |
 |---|---|
-| 本仓库产物实刷记录 | run #11（main @ `9a7401d`，sysupgrade.itb 68,157,710 B，SHA256 `496212bf…`）**成功上线**，稳定运行于二级路由调试态（详见 findings §五） |
-| 引导链（在役） | **12-07 已结案复活（当前态）**：官方 ddr4 preloader（`50aa4a8c…`）+ fip-fit（`2821db8d…`）+ mzwrt 25.12（`MzWrt-20261128`），冷启动 ×3 复验通过，LAN `192.168.10.1`。12-05 挂死态（stock BL2 `b7e19b2c…` + fip-fit + 65MB run#11 卷）已成历史。官方链三件套（`50aa4a8c…`/`a519e353…`）为 12-04～05 救援期已验证组合；实机 RAM=512MB。见故障档案 `incident-20261205-fipfit-brick.md` §结案 与恢复手册 `ch341a-ttl-rescue-runbook-20261205.md` §十一 |
+| 本仓库产物实刷记录 | **run #19（main @ `f760185`，OpenWrt v25.12.6，sysupgrade.itb 13,107,470 B = 12.50 MiB，SHA256 `f0a35035…`）2026-12-08 webui 两段式刷入成功**：recovery（`43930a65…`）webui 上传 → recovery 内 `sysupgrade -n` → 首启 `192.168.3.1`。验收：flow_offloading/hw 双 1、packet_steering=1、chrony 接管（sysntpd 停）、apk TUNA 换源、双频 wireless enabled、ubi overlay 正常（ubi0_3）、free 383MB；冷启动 ×3 待验。run #11（`496212bf…` 65MB）已成历史 |
+| 引导链（在役） | **官方 ddr4 preloader（`50aa4a8c…`）+ fip-fit（`2821db8d…`，banner 实证 U-Boot 2022.07 **2025-02-08** 构建，drive.wrt.moe 系——年代归因 2026-12-08 修正，原「2023-09 构建」归因废弃）+ 自构建 run#19**，LAN `192.168.3.1`。12-05 挂死态已成历史；12-07 复活的 mzwrt 25.12 态已被 run#19 换代。见故障档案 `incident-20261205-fipfit-brick.md` §结案 与恢复手册 `ch341a-ttl-rescue-runbook-20261205.md` §十一 |
 | c091498 / run #11 早期失败根因 | **fip-fit（2022-2023 社区 uboot）对大卷挂死**（最终形态，非 ~32MiB 截断常数）：65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断、≤28MB 安全；官方链 `ubi read` 读整卷无上限。演化史见 incident 文档 §四 |
 | 官方链软恢复通道 | RESET 上电触发 TFTP recovery（内嵌 serverip=192.168.1.254 + bootfile 名，蓝灯）；`boot_tftp_forever` 无限兜底；**无 web recovery**（RESET 语义=触发 TFTP，非网页）。已实战验证 |
 | bl2/fip 写入边界 | 内核层 dts read-only 全灭 ✓（与 recovery 血统无关）；但 **官方 uboot env 内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` 等，`fw_setenv` 注入 bootcmd 可软触发）——12-05 已实战使用并直接导致挂死事件（TFTP + uboot 层 mtd 写入，哈希命中但冷启动挂死）。**教训：软通道写入后必须冷启动验证；bootloader 手术前必须有串口在位** |
@@ -109,9 +109,12 @@
   刷 sysupgrade.itb。⚠️ "能进后台不代表就可以食用了"——必须刷完第④步。
   - recovery 后台 IP **双口径**：mzwrt recovery = `192.168.10.1`（上述档案口径）；
     本项目 run#19 自构建 recovery 受 `files/etc/uci-defaults/99-rax3000m-custom` overlay
-    影响 = `192.168.3.1`（以实机为准）。
+    影响 = `192.168.3.1`（**2026-12-08 实机实证**：webui 上传 recovery 后直接落到 3.1）。
   - recovery = initramfs 内存运行的**完整 LuCI 系统**（含全部功能），非精简工具车；但配置
     与安装的包掉电即失，故必须第④步 sysupgrade 固化。
+  - **2026-12-08 实操路径**：③ 步用 fip-fit **webui**（RESET ≥15s → `http://192.168.1.1`）
+    上传 initramfs-recovery.itb 走通——webui 上传 = 写 recovery 卷并引导，**sysupgrade.itb
+    绝不能喂 webui 主页**（直写 fit 卷 = 无 overlay 死系统）。
 - **preloader DDR 变体**：官方 25.12 拆 DDR3/DDR4 两版，RAX3000M NAND 为 **DDR4**，
   刷错不启动；用自有 BL2（从 mtd0 备份头部 1 MB 提取）可天然规避
 - **救援**：reset 5 秒进 web failsafe；环境变量损坏可 `mtd erase u-boot-env`

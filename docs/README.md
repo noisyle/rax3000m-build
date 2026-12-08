@@ -10,10 +10,10 @@
 
 | 目标 | 落地实现 | 状态 |
 |---|---|---|
-| 现役 uboot（fip-fit，bl-mt798x 2023-09）可刷入 | 瘦镜像 ≤28MiB 铁律（fip-fit 大卷挂死实证域），`build.yml` 体积门禁站岗 | ✅ 已实现（run#12 起） |
-| 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 构建链路 2026-12-08 撤出，先跑通基础镜像、缩短构建耗时 | ✅ 已实现（run#12/#13；12-08 撤 PassWall） |
-| 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（规避 MTK /dev/crypto 不稳路径；25.12 defconfig 会回填，靠 build.yml 的 defconfig→sed→defconfig→再 sed 保持） | ⏳ 2026-12-08 加入；run#15 失败，钉线已修，待修复后首次成功构建验证 |
-| 最终可运行科学上网 | 基础镜像阶段不编 PassWall；保留 dnsmasq-full / nft 内核依赖 / geo 源预置作为运行时安装底座，待基础镜像跑通后按 `rax3000m-proxy-integration.md` 回补 | ⏸ 构建链路已撤出，待恢复 |
+| 现役 uboot（fip-fit，drive.wrt.moe 2025-02-08 构建）可刷入 | 瘦镜像 ≤28MiB 铁律（fip-fit 大卷挂死实证域），`build.yml` 体积门禁站岗 | ✅ **run#19 实机实证**（12.50 MiB，2026-12-08 刷入成功） |
+| 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 构建链路 2026-12-08 撤出，先跑通基础镜像、缩短构建耗时 | ✅ 已实现（run#19 实机验收） |
+| 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（无 libopenssl 时 vacuously true） | ✅ **run#19 实机验收**（flow 双 1 + steering + nft flowtable + chrony/TUNA 换源） |
+| 最终可运行科学上网 | 基础镜像 run#19 已实机刷入验收（2026-12-08）；保留 dnsmasq-full / nft 内核依赖 / geo 源预置作为运行时安装底座，按 `rax3000m-proxy-integration.md` 回补 | ⏳ 代理运行时装待做（Phase D） |
 | 后续尝试更新 bl-mt798x 系 uboot | 预编译备件已入库 `download/bl-mt798x-20241115/`（754,817 B，`666bd804…`，未刷入）；换装通道与铁律见其 README；自构建路线 `uboot.yml` | ⏸ 备件就位，待串口在位实测 |
 
 参考来源与差异结论见 `rax3000m-flash-and-upgrade.md` §八、mzwrt 双仓库对比记录（git log 2026-12-07/08）。
