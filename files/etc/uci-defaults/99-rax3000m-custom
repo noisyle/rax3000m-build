@@ -100,4 +100,26 @@ uci set firewall.@defaults[0].flow_offloading_hw='1'
 uci -q set network.globals.packet_steering='1'
 logger -t 99-rax3000m-custom "MTK 硬件转发已开（sw+hw offload + packet steering）"
 
+# 8) NTP 上游境内化（chrony 版；2026-12-08 实机落地，沿 K2P 99-k2p-custom #5 同款选源）
+#    - K2P 期 2026-12-02 UDP 123 实测：境外 openwrt pool RTT 250-619ms 且不保证国内
+#      节点；ntp.aliyun.com / ntp1 / ntp2 = 23-26ms stratum 2，time1.cloud.tencent.com
+#      = 40ms stratum 2；ntsc.ac.cn / tuna / ustc 本网络 UDP 无响应，排除。
+#    - 机制差异：K2P 用 busybox sysntpd（system.ntp.server），本分支 chrony 全权接管
+#      （本文件 #3 已停 sysntpd），上游写 chrony 的 uci server 段。
+#    - LuCI 归属：服务→Chrony（luci-app-chrony）。「系统→时间同步」页属已停用的
+#      sysntpd，显示未启用属预期，勿在其上配置。
+uci -q delete chrony.@pool[0]
+uci set chrony.ntp_aliyun=server
+uci set chrony.ntp_aliyun.hostname='ntp.aliyun.com'
+uci set chrony.ntp_aliyun.iburst='1'
+uci set chrony.ntp_aliyun1=server
+uci set chrony.ntp_aliyun1.hostname='ntp1.aliyun.com'
+uci set chrony.ntp_aliyun1.iburst='1'
+uci set chrony.ntp_aliyun2=server
+uci set chrony.ntp_aliyun2.hostname='ntp2.aliyun.com'
+uci set chrony.ntp_aliyun2.iburst='1'
+uci set chrony.ntp_tencent=server
+uci set chrony.ntp_tencent.hostname='time1.cloud.tencent.com'
+uci set chrony.ntp_tencent.iburst='1'
+
 exit 0

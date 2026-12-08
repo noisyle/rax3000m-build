@@ -36,7 +36,7 @@ CONFIG_PACKAGE_apk-mbedtls=y
 | `v2ray-geoip` / `v2ray-geosite` | 分流数据 | PassWall 的 LUCI_DEPENDS 不含，必须显式勾；装到 `/usr/share/v2ray/` |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
 | `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |
-| `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端 |
+| `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端；上游境内四源（uci-defaults #8，「服务→Chrony」页管理） |
 | `ca-bundle` | 证书信任链 | 严格校验（`skip-cert-verify=false`）依赖它；精简清单已确认保留 |
 
 geo 数据实装**官方 feed 版本**（c091498 manifest 实测：geoip 202610050438-r1 / geosite
@@ -98,7 +98,10 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
 
 - `bash` / `wget-ssl` / `ip-full` → `ip-tiny` / `kmod-crypto-hw-eip93` not set：
   这些是 16MB NOR 的空间账；RAX3000M 是 NAND，不适用。
-- NTP 国内上游：本分支用 chrony，K2P 用 sysntpd，机制不同；现网时间同步已正常。
+- NTP 国内上游：✅ 2026-12-08 已落地——chrony 境内四源（ntp.aliyun.com ×3 +
+  time1.cloud.tencent.com，沿 K2P `99-k2p-custom` #5 同款选源，uci-defaults #8 固化，
+  run#19 实机已热切）。LuCI 归属「服务→Chrony」；「系统→时间同步」页属已停用的
+  sysntpd，显示未启用属预期，勿混淆。
 
 带进来的只有通用项：workflow apt 重试、无线 radio+SSID 双层启用、dropbear 解绑，以及文档化经验。
 
