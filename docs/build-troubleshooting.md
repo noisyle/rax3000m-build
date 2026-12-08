@@ -178,7 +178,7 @@ src-git <feed> <url>^<完整sha>
 | `CONFIG_PACKAGE_ddns-scripts=y` / `miniupnpd-nftables=y` | 主路由身份烤入项 |
 | `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | recovery 件产出前提（mediatek 默认 y，漂移则提前暴露） |
 | `CONFIG_PACKAGE_kmod-nft-offload=y` | MT7981 PPE 硬件 NAT 的 flowtable 支撑 |
-| `# CONFIG_OPENSSL_ENGINE is not set` / `CONFIG_OPENSSL_WITH_DEPRECATED=y` | MTK /dev/crypto 规避 + 兼容垫 |
+| `# CONFIG_OPENSSL_ENGINE is not set` / `CONFIG_OPENSSL_WITH_DEPRECATED=y` | MTK /dev/crypto 规避 + 兼容垫——**仅当 libopenssl 入选时校验**（当前基础镜像 SKIP） |
 
 另有体积门禁：sysupgrade >28MB 警告、>29MB 失败；recovery >24MB 警告、>30MB 失败。
 依据是 fip-fit 大卷挂死实证域（22.56/28.25MiB 安全，48/65MB 挂死）。
@@ -195,6 +195,42 @@ src-git <feed> <url>^<完整sha>
   （详见第 3 节）。
 - 恢复代理能力时，按 `rax3000m-proxy-integration.md` + git 历史 `119c9a8` 回补，
   并按本文档第 4 节钉死 feed。
+
+## 3.1 案例 A2：条件块符号——撤 PassWall 后的 vacuous 门禁（run#16 / run#17）
+
+run#16 修好"符号行整行消失"后，`OPENSSL_ENGINE` 门禁通过，但 run#17 又红在
+下一项 `CONFIG_OPENSSL_WITH_DEPRECATED=y` 丢失。这次不是钉线问题，而是
+**整个门禁失去了作用对象**：
+
+**上游 Config.in 的结构（v25.12.6 实证）**：
+
+```
+第 1 行:  if PACKAGE_libopenssl
+第 50 行: config OPENSSL_WITH_DEPRECATED  (default y)
+第 247 行: config OPENSSL_ENGINE  (default y, select OPENSSL_WITH_DEPRECATED)
+第 310 行: endif
+```
+
+两个符号都包在 `if PACKAGE_libopenssl` 里。撤出 PassWall 后基础镜像**没有
+libopenssl**，于是两个符号根本不进 `.config`——这正是 run#16 "ENGINE 整行
+消失"的真正原因：不是 Kconfig 随机丢行，是条件块没生效。run#17 里我加的
+echo 兜底把 ENGINE 注释行强制写进去了（门禁通过），但 `WITH_DEPRECATED`
+没兜底，符号不存在 → 门禁红。
+
+**教训**：MTK `/dev/crypto` 规避以 openssl 存在为前提。没有 openssl 时这套
+门禁 vacuously true，不该无条件校验。修法是**条件化门禁**而非继续钉不存在的
+符号：
+
+```bash
+if grep -qE '^CONFIG_PACKAGE_libopenssl=(y|m)$' .config; then
+  # 有 openssl：校验 ENGINE 关闭 + WITH_DEPRECATED 兼容垫
+else
+  echo 'SKIP: 无 libopenssl——OPENSSL_* 不在 Config.in 生效范围，规避无对象'
+fi
+```
+
+恢复代理拉入 openssl 后门禁自动启用，无需再改脚本。这也说明排查时要先看
+**符号所在的条件块是否生效**（`grep -n '^if ' Config.in`），再谈钉线。
 
 **待观察噪音**：run#14/#15/#16 的 Defconfig 步都有
 `recursive dependency detected`：`luci-app-weechat ↔ weechat-full ↔ weechat-minimal`

@@ -225,12 +225,23 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-nft-offload=y' .config \
             || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
           echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
-          grep -q '^# CONFIG_OPENSSL_ENGINE is not set$' .config \
-            || { echo '::error::OPENSSL_ENGINE 未锁定关闭（MTK /dev/crypto 不稳路径规避失效）——Defconfig 步钉线失效：符号行缺失或被改写（run#16 实测为整行消失），或上游 default/select 漂移；对照 mzwrt 第 128-156 行与该步打印的现场'; exit 1; }
-          echo 'OK: OPENSSL_ENGINE 显式关闭（mzwrt 同款，二次钉线保持）'
-          grep -q '^CONFIG_OPENSSL_WITH_DEPRECATED=y' .config \
-            || { echo '::error::OPENSSL_WITH_DEPRECATED 丢失：engine 关闭后 deprecated API=y 是与官方 feed 包的兼容垫（mzwrt 同款校验），上游默认漂移需在 .config 显式补写'; exit 1; }
-          echo 'OK: OPENSSL_WITH_DEPRECATED（engine-off 兼容垫，mzwrt 同款）'
+          # 2026-12-08 run#17 教训：上游 openssl/Config.in 整体包在
+          #   `if PACKAGE_libopenssl`（第 1 行）… `endif`（第 310 行）内。
+          #   撤出 PassWall 后基础镜像未选 libopenssl → OPENSSL_ENGINE 与
+          #   OPENSSL_WITH_DEPRECATED 两个符号根本不进 .config（run#16 实测 ENGINE
+          #   整行消失；run#17 WITH_DEPRECATED 缺失）。MTK /dev/crypto 规避以
+          #   openssl 存在为前提——没有 openssl 时这组门禁 vacuously true。
+          #   故改为条件式：libopenssl 入选才校验；恢复代理拉入 openssl 后自动启用。
+          if grep -qE '^CONFIG_PACKAGE_libopenssl=(y|m)$' .config; then
+            grep -q '^# CONFIG_OPENSSL_ENGINE is not set$' .config \
+              || { echo '::error::OPENSSL_ENGINE 未锁定关闭（libopenssl 已入选，MTK /dev/crypto 规避必须生效）——符号行缺失或被改写，对照 mzwrt 第 128-156 行'; exit 1; }
+            echo 'OK: OPENSSL_ENGINE 显式关闭（libopenssl 入选，mzwrt 同款）'
+            grep -q '^CONFIG_OPENSSL_WITH_DEPRECATED=y' .config \
+              || { echo '::error::OPENSSL_WITH_DEPRECATED 丢失：libopenssl 入选时 engine-off 必须保留 deprecated API=y 兼容垫（mzwrt 同款）'; exit 1; }
+            echo 'OK: OPENSSL_WITH_DEPRECATED（engine-off 兼容垫，mzwrt 同款）'
+          else
+            echo 'SKIP: 基础镜像未选 libopenssl——OPENSSL_* 符号不在 Config.in 生效范围（if PACKAGE_libopenssl），/dev/crypto 规避无对象；恢复代理后此门禁自动启用'
+          fi
 
       - name: Download sources
         working-directory: openwrt
