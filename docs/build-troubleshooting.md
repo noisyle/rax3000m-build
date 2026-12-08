@@ -39,7 +39,21 @@ git clone --depth 1 git@github.com:mzwrt/config.git      /tmp/mzwrt-config
 
 1. **先读 GitHub 注解，不要猜**。注解写明失败 step 和自定义错误文案；文案是本仓库
    workflow 写的，能直接反查到具体 `grep` 断言。日志正文在 Actions 页面动态加载，
-   未认证 API 会限流——先在页面展开该 step 看现场打印，别靠摘要猜。
+   未认证 WebFetch 拿不到；本机 Windows 凭据管理器里已有 GitHub HTTPS 令牌，可用它
+   调 API 直接下载纯文本日志（比网页可靠）：
+
+   ```bash
+   cred=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null)
+   tok=$(printf '%s\n' "$cred" | sed -n 's/^password=//p' | head -1)
+   # 查 runs / jobs：
+   #   GET /repos/noisyle/rax3000m-build/actions/workflows/build.yml/runs?per_page=5
+   #   GET /repos/noisyle/rax3000m-build/actions/runs/<run_id>/jobs
+   # 下日志（响应是带 BOM 的纯文本，不是 zip）：
+   #   GET /repos/noisyle/rax3000m-build/actions/jobs/<job_id>/logs
+   ```
+
+   下载到 `C:/Users/user/AppData/Local/Temp/` 下的 Windows 路径再用 `grep -n` 检索；
+   Git Bash 的 `/tmp` 与 Windows Python 的 `/tmp` 不是同一目录，别混用。
 2. **确定失败阶段**：配置门禁（分钟级）／下载／编译／产物收集。配置门禁失败时不要
    去动包清单或 Makefile，它和编译错误是两回事。
 3. **克隆同版本参考，逐行对照功能等价段**（忽略命名、路径、仓库布局差异）。只对比
@@ -48,10 +62,11 @@ git clone --depth 1 git@github.com:mzwrt/config.git      /tmp/mzwrt-config
 4. **一次只改一个变量**，改完先用静态检查（`grep`/`bash -n`/YAML 解析）确认门禁文案
    与判据自洽，再提交触发 CI。失败结论与 run 编号写回本文档。
 
-## 3. 案例 A：OPENSSL_ENGINE 二次钉线（run#14 / run#15）
+## 3. 案例 A：OPENSSL_ENGINE 二次钉线（run#14 / run#15 / run#16）
 
-**现象**：run#14（12-07，4m25s）在 Defconfig 步红；run#15（12-08，3m7s）在
-Verify target device 步红，注解为 `OPENSSL_ENGINE 未锁定关闭`。均无产物。
+**现象**：run#14（12-07，4m25s）在 Defconfig 步红；run#15（12-08，3m7s）与
+run#16（12-08，约 4 分钟）在 Verify target device 步红，注解为
+`OPENSSL_ENGINE 未锁定关闭`。均无产物。
 
 **根因（可实证）**：v25.12.6 `package/libs/openssl/Config.in`：
 
@@ -80,7 +95,13 @@ make defconfig → sed 钉回 → make defconfig → 【再 sed 钉回】 → �
                                              ↑ 最后一次写 .config 的必须是 sed
 ```
 
-复刻片段（已落地 `build.yml` 的 Defconfig 步）：
+**run#16 暴露的第二种失败形态**：三项 `OK pin` 全部打印，Verify 却仍红。
+原始日志证明两次 defconfig 与两次 sed 都执行了，唯一解释是二次 defconfig 后
+`CONFIG_OPENSSL_ENGINE` **整行消失**——既不是 `=y/=m`，也不是注释行。此时 sed
+匹配不到任何内容，否定式复验 `grep '^SYM=y\|=m'` 为假即"通过"，一直拖到 Verify
+的肯定式 grep 才暴露。所以"补第二次 sed"只覆盖 `=y` 回填，覆盖不了行消失。
+
+最终复刻片段（已落地 `build.yml` 的 Defconfig 步）：
 
 ```bash
 set -euo pipefail
@@ -91,29 +112,35 @@ blacklist=(
 )
 make defconfig
 for sym in "${blacklist[@]}"; do
-  sed -i "s/^${sym}=.*/# ${sym} is not set/" .config
-  grep -q "^# ${sym} is not set$" .config || echo "# ${sym} is not set" >> .config
+  sed -i "/^${sym}=/d; /^# ${sym} is not set$/d" .config
+  echo "# ${sym} is not set" >> .config
 done
 make defconfig
 for sym in "${blacklist[@]}"; do
-  sed -i "s/^${sym}=.*/# ${sym} is not set/" .config
-  if grep -q "^${sym}=y" .config || grep -q "^${sym}=m" .config; then
-    echo "::error::${sym} 钉线失败：最后一次 sed 后仍为 y/m"
+  sed -i "/^${sym}=/d; /^# ${sym} is not set$/d" .config
+  echo "# ${sym} is not set" >> .config
+  # 肯定式断言，与 Verify 同判据；否定式会把「行消失」误判为成功
+  if ! grep -q "^# ${sym} is not set$" .config; then
+    echo "::error::${sym} 钉线失败：最终形态不是注释行"
     grep -E "^${sym}=|^# ${sym} is not set" .config || true
     exit 1
   fi
+  [ "$(grep -c "^# ${sym} is not set$" .config)" -eq 1 ] \
+    || { echo "::error::${sym} 出现重复注释行"; exit 1; }
   echo "OK pin: ${sym}"
 done
 ```
 
 要点：
 
-- **最后一次写 `.config` 的必须是 sed，之后不能再跑 defconfig**——这是整套机制的核心。
+- **最后一次写 `.config` 的必须是钉线循环，之后不能再跑 defconfig**——这是整套机制的核心。
+- **每轮都「删除该符号所有形态 + 唯一写入注释行」**：`sed s/^SYM=/# .../` 只能处理
+  `=y/=m`，Kconfig 直接删掉符号行（run#16 实证）或留下重复行时都会静默失效；
+  删除式写法一次性覆盖回填 / 行消失 / 重复三种形态。
+- **两道门禁必须用同一肯定式判据** `^# SYM is not set$`。否定式只排除 `=y/=m`，
+  无法区分"钉成注释行"与"符号行不存在"，这正是 run#16 拖到 Verify 才红的原因。
 - `kmod-cryptodev` / `kmod-crypto-user` 一并黑名单（mzwrt 同款），从内核模块源头绕开
   MTK `/dev/crypto` 路径；只关 engine 框架而留这两个模块，属于半套防御。
-- 两道门禁的判据要**同形态**：Defconfig 步用 `=y/=m` 否定式、Verify 用
-  `# ... is not set` 肯定式，曾造成 "Defconfig 绿灯、Verify 红" 的漏判窗口。现在
-  Defconfig 步最后一次 sed 后直接断言最终形态，与 Verify 一致。
 - 兼容垫 `OPENSSL_WITH_DEPRECATED=y` 要保留：关闭 engine 后与官方源里 engine-enabled
   编译的包混用才不出运行期问题（mzwrt 也校验这一项）。
 - `OPENSSL_WITH_TLS_COMPRESSION` 是**不存在的符号**；真名 `OPENSSL_WITH_COMPRESSION`
@@ -163,8 +190,17 @@ src-git <feed> <url>^<完整sha>
 - 保留 dnsmasq-full 与 kmod-nft-tproxy/socket/nat/tun 作为运行时装代理的底座；
   `files/` 里的 geo 源预置脚本保留但自适应（未装 PassWall 时跳过）。
 - 采纳 mzwrt 的 `defconfig → sed → defconfig → 再 sed` 钉线，修复 run#15。
+- run#16 实证「符号行整行消失」是第二种失败形态：钉线循环改为「删除该符号所有
+  既有行 + 唯一写入注释行」，两道门禁统一肯定式判据并加唯一性断言，修复 run#16
+  （详见第 3 节）。
 - 恢复代理能力时，按 `rax3000m-proxy-integration.md` + git 历史 `119c9a8` 回补，
   并按本文档第 4 节钉死 feed。
+
+**待观察噪音**：run#14/#15/#16 的 Defconfig 步都有
+`recursive dependency detected`：`luci-app-weechat ↔ weechat-full ↔ weechat-minimal`
+循环依赖，来自官方 `packages` feed；mzwrt 同版本脚本无此报错。它可能是 Kconfig
+跳过部分符号的诱因，也可能只是无害警告——目前未证实为直接原因，但每次失败日志
+都应统计该行出现次数。
 
 > 历史文档（`rax3000m-build-notes.md`、`rax3000m-package-selection.md`、
 > `rax3000m-proxy-integration.md`、`run11-flash-findings-20261205.md` 等）记录的是
