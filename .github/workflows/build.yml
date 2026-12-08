@@ -290,11 +290,22 @@ jobs:
 
           # 溯源件（归档原则：可刷镜像 + manifest + sha256sums + config.buildinfo；
           # feeds.buildinfo 附带——记录实际使用的 feed commit；基础镜像阶段仅官方 feed）。
-          for f in manifest sha256sums config.buildinfo feeds.buildinfo; do
+          # v25.12.6 include/image.mk:339 Image/Manifest 把清单写成
+          #   $(BIN_DIR)/$(IMG_PREFIX)$(if $(PROFILE_SANITIZED),-$(PROFILE_SANITIZED)).manifest
+          # multi-profile 下 PROFILE 为空则无设备后缀（如 openwrt-mediatek-filogic.manifest），
+          # 上游已无裸 manifest 文件（run#18 实证：四件固件齐、唯独 manifest 缺失而红）。
+          # 用 glob 兼容两种命名，再统一复制为 manifest，保持 kit 文档/历史归档格式一致。
+          MANIFESTS=( "$OUT"/*.manifest )
+          # 无匹配时 bash glob 退化为字面量（数量仍为 1），故必须同时校验 -f
+          [ "${#MANIFESTS[@]}" -eq 1 ] && [ -f "${MANIFESTS[0]}" ] \
+            || { echo "::error::溯源件 *.manifest 数量=${#MANIFESTS[@]} 或文件不存在（应为 1 份），无法确认属于 cmcc_rax3000m"; ls -lah "$OUT"; exit 1; }
+          cp "${MANIFESTS[0]}" "$KIT/manifest"
+          # 其余三件为上游固定名（v25.12.6 Makefile:115/121/125），无命名漂移风险
+          for f in sha256sums config.buildinfo feeds.buildinfo; do
             test -e "$OUT/$f" || { echo "::error::溯源件缺失：$f"; exit 1; }
             cp "$OUT/$f" "$KIT/"
           done
-          echo 'OK: 溯源件四份齐'
+          echo 'OK: 溯源件四份齐（manifest 由 *.manifest 归一化）'
 
           # kit 自身指纹（先于 README 生成，避免自含；GNU sha256sum 格式）
           ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
