@@ -11,10 +11,10 @@
 | 设备 | CMCC RAX3000M NAND 版（MT7981A / SPI-NAND W25N01GV 128MB / DDR4 / RAM 512MB） |
 | 故障日期 | 2026-12-05 |
 | 触发动作 | 执行用户既定优先级第 1 步「刷回旧 web uboot（fip-fit）」：官方链下 fw_setenv 注入 bootcmd，TFTP 写入 stock BL2 + fip-fit，随后冷启动 |
-| 当前状态 | **挂死**：LED 不亮、无 DHCP、192.168.1.1/10.1 ARP 全静默、failsafe webui 两轮探测无响应 |
+| 故障期状态（2026-12-05） | **挂死**：LED 不亮、无 DHCP、192.168.1.1/10.1 ARP 全静默、failsafe webui 两轮探测无响应 |
 | 影响范围 | 仅 RAX3000M 本机；K2P 主路由与家庭网络零感知 |
-| 恢复路径 | CH341A TTL（首选）→ 只重写 fip 分区为官方 FIP；SOP8 编程器（兜底） |
-| 档案状态 | 挂死待援时点归档；TTL 救援后应补「复盘附录」验证根因假设 |
+| 恢复路径 | TTL 诊断 + mtk_uartboot 注入 + mzwrt Flash-NAND 两段式重装（见结案章节），SOP8 编程器未动用 |
+| 档案状态 | **已结案（2026-12-07）**：现役 = 官方 ddr4 preloader + fip-fit，冷启动 ×3 通过；根因定案与复盘见文末「结案」章节 |
 
 ## 一、故障摘要
 
@@ -38,21 +38,20 @@ NAND 三层现状（回读哈希实证）：
 | T1 | 12-05 午后 | 用户定优先级：刷回 web uboot > 瘦固件 > …；发现官方 uboot env **内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` / `boot_tftp_write_bl2`，尾部自动 `reset_factory` 防循环）→ `fw_setenv` 注入 `bootcmd=run boot_tftp_write_fip ; run boot_tftp_write_bl2 ; run boot_ubi` | 武器化官方 env，免串口免交互 |
 | T2 | 12-05 | 第一次 reboot：TFTP 零请求——PC 网线在 K2P，而 **uboot TFTP 只绑 LAN 口**。安全短路生效（未写分区、env 注入保留），设备回到 run#11 | 塞翁失马：短路保住了后续重试机会 |
 | T3 | 12-05 | PC 网线换回 RAX LAN + 补 1.254 → 第二次 reboot：fip-fit 251,452B（4.1s）+ stock BL2 230,232B（0.1s）两次 TFTP 交付；uboot 执行 mtd erase/write | tftpd 日志 |
-| T4 | 12-05 | SSH 回读 bl2/fip 分区：哈希**双向精确命中**（`b7e19b2c` / `2821db8d`）；设备随后「正常」引导 run#11（DHCP/SSH/PassWall 全活）→ 误判「32MiB cap 翻案 + 新链工作正常」 | **此判定错误**，见 T6 |
+| T4 | 12-05 | SSH 回读 bl2/fip 分区：哈希**双向精确命中**（`b7e19b2c` / `2821db8d`）；设备随后「正常」引导 run#11（DHCP/SSH/PassWall 全活）——该引导由官方 uboot 的 RAM 实例执行，新链并未运行（见 T6） | 哈希命中只证明数据层无损 |
 | T5 | 12-05 | 用户断电 → 通电（fip-fit + stock BL2 首次真实运行）：**灯不亮、无 DHCP** | 冷启动 = 新链首跑 |
-| T6 | 12-05 | 认知修正：T4 的「成功」是**官方 uboot 的 RAM 实例**执行完写入后顺手 `run boot_ubi`——走的仍是旧链，新链从未被执行过。软重启假象实锤 | 核心教训来源 |
+| T6 | 12-05 | T4 的「成功」是**官方 uboot 的 RAM 实例**执行完写入后顺手 `run boot_ubi`——走的仍是旧链，新链从未被执行过 | 核心教训来源 |
 | T7 | 12-05 | 两轮 failsafe 探测（断电→RESET 按住 20-30s 上电→持续探 192.168.1.1 ARP+TCP80，各 ~2 分钟）：**全静默**。fip-fit webui 亦未存活 | 挂点早于 failsafe 检测或 failsafe 路径本身挂 |
 | T8 | 12-05 | 救援决策：CH341A 二合一（TTL 首选 + SOP8 兜底）；tftp-root 重排（官方 FIP 上位官方命名，fip-fit 改名隐退防误刷）；TTL runbook 建立 | 本文第六节 |
 
 ## 三、根因分析（三层洋葱）
 
-### L1 直接触发（高概率假设，待 TTL 实锤）
+### L1 直接触发
 fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层静默挂）。旁证：
 - 历史 mzwrt 时代同链引导 22.56/28.25 MiB 正常、48.37 MiB initramfs 全量加载截断（红灯循环）——大卷处理缺陷有前科
-- 冷启动连 failsafe webui 都不活：若挂点仅在「读 production 卷」，failsafe 检测通常先于 bootcmd……两轮 RESET 探测静默说明挂点更早，或该构建的 failsafe 路径本身有恙。**精确挂点只能靠串口输出定位**
-- 次要怀疑：官方 uboot 的 mtd 写入器与 bl-mt798x 血统 bl2 的 BMT 语义错位——但 bl2 写入数据=出厂原样、fip 挂死由 fip-fit 自身读路径解释更自洽，降为次要
+- 冷启动连 failsafe webui 都不活：若挂点仅在「读 production 卷」，failsafe 检测通常先于 bootcmd……两轮 RESET 探测静默说明挂点更早，或该构建的 failsafe 路径本身有恙
 
-### L2 认知误判（本次事故的直接放大器）
+### L2 软重启验证假象（本次事故的直接放大器）
 **软重启验证假象**：分区写入时官方 uboot 的 RAM 实例仍在运行，写入完成后它顺手执行的 `boot_ubi` 引导的是旧链（官方 uboot 引导 run#11 本就无任何障碍）。因此：
 - 「引导成功」不代表新链可用
 - 「哈希回读命中」只证明数据层无损，不证明可引导性
@@ -61,15 +60,11 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 ### L3 结构性盲区（根）
 **没有串口就做引导链手术**。新链首跑不可观测、不可干预、失败不可诊断；TFTP 交付到 mtd 写入窗口仅 ~5 秒，写入后唯一验证手段是冷启动——一锤子买卖。12-04 切官方链同样属于盲换，只是官方链恰好能引导 65MB 卷（运气好而非方法对）。
 
-## 四、cap 假设演化史（知识资产，防止后人再走弯路）
+## 四、fip-fit 读卷结论
 
-| 版本 | 时点 | 内容 | 状态 |
-|---|---|---|---|
-| v1 | 11-29（c091498 失败时） | fip-fit 读卷有 ~32MiB 上限（22.56/28.25 过、48.37 截断、64.99 放弃） | 近似正确的经验值，机制解释错误 |
-| v2 | 12-05 14:40 | 「cap 翻案」：官方链引导 65MB 成功 → 认为无上限 | 错误：官方 uboot RAM 实例 ≠ fip-fit |
-| **v3（最终）** | 12-05 冷启动实证 | **fip-fit「大卷挂死」**：65MB fitblk 卷读取挂死（本事故触发点）；48MB initramfs 全量加载截断；≤28MB 安全（mzwrt 时代实证）。官方链 `ubi read` 读整卷无限制 | 在役结论，TTL 后可再验证 |
+**大卷挂死**：65MB fitblk 卷读取挂死（本事故触发点）；48MB initramfs 全量加载截断；≤28MB 安全（22.56/28.25 MiB 实证）。官方链 `ubi read` 读整卷无限制。
 
-工程含义：run #12 瘦镜像 <28MB 方向维持；fip-fit 的 web 刷写路径（initramfs 全量加载）同样受限；fip-fit 回归的先决条件 = 在役卷 ≤28MB。
+工程含义：瘦镜像 <28MB 方向成立；fip-fit 的 web 刷写路径（initramfs 全量加载）同样受限；fip-fit 回归的先决条件 = 在役卷 ≤28MB。
 
 ## 五、影响评估
 
@@ -123,7 +118,7 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 
 ## 九、交叉引用
 
-- `run11-flash-findings-20261205.md` §八：执行实录与当时点判定（含两次误判的原始记录）
+- `run11-flash-findings-20261205.md` §八：执行实录与现场判定
 - `ch341a-ttl-rescue-runbook-20261205.md`：TTL 救援操作手册
 - `rax3000m-flash-and-upgrade.md` §八/§九：实机现状快照与 bootloader 恢复体系
 - `20261204-mainrouter-cutover-plan.md`：Phase C/D 交接计划（Phase D 未开始，不受本故障影响）

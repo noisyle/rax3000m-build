@@ -21,9 +21,7 @@ VLESS+TLS+Vision（方案 D）时，构建层不需要改动；只改 PassWall �
 
 ## 三、PassWall 节点参数约定（脱敏）
 
-> **2026-12-05 实态更新**：当前生效订阅（JMS）的 VLESS 节点已全部升级为
-> **VLESS + Reality**（不再是普通 TLS + fallbacks）。下表为运行时实测字段；
-> 旧基线（普通 TLS、`SNI=<节点域名>`、无 Reality 参数）仅对旧自建订阅有效，已不引用。
+> 当前订阅（JMS）的 VLESS 节点为 **VLESS + Reality**；下表为运行时实测字段。
 > 字段名为 PassWall uci 选项（源：`util_xray.lua`/`util_sing-box.lua`），LuCI 表单同名。
 
 | 字段 | 取值 | 说明 |

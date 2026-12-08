@@ -15,23 +15,22 @@ Checkout
 → Free disk space（mzwrt 同款清盘，磁盘保险项）
 → Install toolchain（apt 重试加固）
 → Clone OpenWrt v25.12.6
-→ Setup feeds（official + passwall@9f703eb + passwall_packages@1ad22706）
+→ Setup feeds（official only；2026-12-08 起不追加第三方 feed）
 → Apply config（仓库根 .config → openwrt/.config）
 → Apply rootfs overlay（files/ → openwrt/files/）
-→ make defconfig
-→ Verify target device（13 项快速失败）
+→ Defconfig (two-pass pin)（defconfig → sed → defconfig → 再 sed + 肯定式断言）
+→ Verify target device（快速失败；OPENSSL_* 门禁随 libopenssl 是否入选条件化）
 → make download -j8 + <1KB 残件清理（mzwrt 同款）
 → make -j$(nproc) || make -j1 V=s
 → Collect Flash-NAND kit（三件套 + 官方链 fip + 溯源件 + 指纹 + README）
 → Firmware size gate（sysupgrade 28/29MB；recovery 24/30MB）
-→ Collect PassWall apks（=m 产物）
-→ Upload artifact ×2（rax3000m-flash-nand-kit / passwall-apk，均 90 天）
+→ Upload artifact（rax3000m-flash-nand-kit，90 天）
 ```
 
 `concurrency` 防并发：同分支重复触发会自动取消上一次构建（mzwrt 同款）。
 定时 cron 在 workflow 内注释保留，未启用（60 天无活动会被 GitHub 自动停用）。
 
-## 二、防呆校验（Verify target device，13 项）
+## 二、防呆校验（Verify target device，11 项）
 
 `make defconfig` 会**静默丢弃**不满足条件的符号；若不校验，可能构建出默认机型 `openwrt_one`
 或缺关键包的固件，白费约 3.5 小时。CI 在 1 分钟内快速失败：
@@ -40,17 +39,15 @@ Checkout
 |---|---|---|
 | 1 | `CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y` | 缺 `TARGET_MULTI_PROFILE=y` 时设备符号被丢弃 → 回退默认机型 |
 | 2 | `CONFIG_PACKAGE_luci=y` | 瘦镜像必须烤入 web 界面，feed 缺失会被静默丢弃 |
-| 3 | `CONFIG_PACKAGE_dnsmasq-full=y` | PassWall 运行时装的硬依赖（nftset），且烤入避免运行时 dnsmasq 替换中断 DNS |
+| 3 | `CONFIG_PACKAGE_dnsmasq-full=y` | nftset 支持（运行时装代理的硬依赖）；烤入避免运行时 dnsmasq 替换中断 DNS |
 | 4 | `CONFIG_USE_APK=y` | apk 源列表 `/etc/apk/repositories.d/distfeeds.list` 不生成 → 换源脚本 sed 目标不存在 |
 | 5 | `CONFIG_PACKAGE_kmod-tcp-bbr=y` | BBR 必须走 kmod 包；裸 `CONFIG_TCP_CONG_BBR=y` 会被 defconfig 丢弃 |
 | 6 | `CONFIG_PACKAGE_ip-tiny=y`（且 ip-full 未回填 =y） | CLI 精简（ip-full→ip-tiny）生效，DEFAULT 注入项可能被回填 |
-| 7 | `CONFIG_PACKAGE_luci-app-passwall=m` | 瘦镜像路线必须 =m（只编 .apk 不进镜像）；=y 撑爆镜像、未选中则 artifact 断供 |
-| 8 | `CONFIG_PACKAGE_v2ray-geoip=m` | geo 数据随 artifact 发布；=y 会把 ~15MB 数据烤进镜像 |
-| 9 | `CONFIG_PACKAGE_ddns-scripts=y` | 主路由身份烤入项（DDNS 远程生命线），丢失 = 重刷后失联窗口 |
-| 10 | `CONFIG_PACKAGE_miniupnpd-nftables=y` | 主路由身份烤入项（烤入≠运行，99-custom 默认关） |
-| 11 | `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | kit 的 recovery 件产出前提；mediatek 默认 y（USES_INITRAMFS），变红 = 上游默认漂移 |
-| 12 | `CONFIG_PACKAGE_kmod-nft-offload=y` | `flow_offloading_hw`（MT7981 PPE 硬件 NAT）的 flowtable 内核支撑；DEVICE_PACKAGES 不含它，丢了 = MTK 硬件转发不生效（2026-12-08 MTK 优化集） |
-| 13 | `# CONFIG_OPENSSL_ENGINE is not set`（+ `OPENSSL_WITH_DEPRECATED=y` 兼容垫） | 规避 MTK `/dev/crypto` 不稳路径（mzwrt 同款）；**保持关闭靠 Defconfig 步二次钉线**（见 §三），此处变红 = 钉线失效，有 select 强制（2026-12-08，run#14 实证） |
+| 7 | `CONFIG_PACKAGE_ddns-scripts=y` | 主路由身份烤入项（DDNS 远程生命线），丢失 = 重刷后失联窗口 |
+| 8 | `CONFIG_PACKAGE_miniupnpd-nftables=y` | 主路由身份烤入项（烤入≠运行，99-custom 默认关） |
+| 9 | `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | kit 的 recovery 件产出前提；mediatek 默认 y（USES_INITRAMFS），变红 = 上游默认漂移 |
+| 10 | `CONFIG_PACKAGE_kmod-nft-offload=y` | `flow_offloading_hw`（MT7981 PPE 硬件 NAT）的 flowtable 内核支撑；DEVICE_PACKAGES 不含它，丢了 = MTK 硬件转发不生效 |
+| 11 | `# CONFIG_OPENSSL_ENGINE is not set` + `OPENSSL_WITH_DEPRECATED=y` | 规避 MTK `/dev/crypto` 不稳路径（mzwrt 同款），靠 Defconfig 步二次钉线保持；**仅当 libopenssl 入选时校验**（当前基础镜像 SKIP，见 §三） |
 
 > run#14 教训（2026-12-08）：`OPENSSL_ENGINE` 的显式 not set 会被 25.12 的
 > `make defconfig` 回填 =y——mzwrt-25-12 workflow 注释原话「25.12 实测：个别 feed
@@ -64,7 +61,7 @@ Checkout
 
 - 设备符号只在 `CONFIG_TARGET_MULTI_PROFILE=y` 时存在；缺了它，
   `CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m` 会被静默丢弃。
-- 第三方 feed 未成功 `feeds update/install` 时，`luci-app-passwall` 等符号也会消失。
+- 某 feed 未成功 `feeds update/install` 时，该 feed 提供的包符号也会消失。
 - 裸内核符号（如 `CONFIG_TCP_CONG_BBR`）不是 buildroot 的 Kconfig 符号，
   写进 `.config` 无效；必须选 `kmod-tcp-bbr` 包。
 - `kmod` 包的 `DEPENDS` 会自动带入一串依赖；manifest diff 时不要误判为“多选了”。
@@ -91,9 +88,9 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
 | 文件 | 作用 |
 |---|---|
 | `files/etc/uci-defaults/99-rax3000m-custom` | LAN IP、apk 源、时区/NTP、无线启用、dropbear 解绑 |
-| `files/etc/uci-defaults/zz-rax3000m-passwall` | PassWall geo 源换 jsdelivr + 每日 4:00 自动更新 |
+| `files/etc/uci-defaults/zz-rax3000m-passwall` | PassWall geo 源换 jsdelivr + 每日 4:00（未装 PassWall 时自动跳过） |
 | `files/etc/sysctl.d/99-rax3000m-tuning.conf` | BBR + cake + tcp_fastopen + MTU probing |
-| `files/etc/rc.local` | dnsmasq/network 时序护栏 + PassWall geo 源幂等预置（run #12 增补，适配「后装包」场景） |
+| `files/etc/rc.local` | dnsmasq/network 时序护栏 + PassWall geo 源幂等预置（适配运行时「后装包」场景，未装则跳过） |
 
 **源码树级改动（如 DTS）不能放 `files/`。** 本分支当前不需要 DTS 覆盖；
 若未来要改分区表，必须直接覆盖 `openwrt/target/...` 对应文件，并在 workflow 单独加步骤与防呆
@@ -102,8 +99,8 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
 ## 六、预置脚本经验
 
 - `uci-defaults` 按文件名字典序执行；依赖其他预置先落地的配置要用靠后前缀。
-  `zz-rax3000m-passwall` 必须在 PassWall 自带 `luci-app-passwall` 之后，否则
-  PassWall 的 `[ ! -s /etc/config/passwall ]` 判否，默认配置骨架不会生成。
+  运行时装 PassWall 后，其 geo 预置由 `rc.local` 每次开机幂等执行（`zz-` 脚本
+  首启时配置不存在会自删）。
 - `/etc/init.d/boot` 的 `uci_apply_defaults()` 在**子 shell** 中 source 脚本，
   故脚本 `exit 0` 安全；`uci commit` 由外层统一执行，本仓库预置不显式 commit。
 - 无线启用要动两层：`radioX`（射频）与 `default_radioX`（SSID）出厂同为 `disabled=1`；
@@ -118,9 +115,9 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
   失败回退 `make -j1 V=s` 输出详细日志。
 - 产物目录：`openwrt/bin/targets/mediatek/filogic/`；workflow 只**收集 curated kit**
   发布，不再整包倾倒 bin/targets。
-- Actions artifact ×2（各 90 天）：
-  - **`rax3000m-flash-nand-kit`**：Flash-NAND 三件套 + 官方链 fip + 溯源件 + 指纹 +
-    README（对号入座刷机四步，内容见 `.github/flash-nand-kit-README.md` 模板）：
+- Actions artifact ×1（90 天）：**`rax3000m-flash-nand-kit`** = Flash-NAND 三件套 +
+  官方链 fip + 溯源件 + 指纹 + README（对号入座刷机四步，内容见
+  `.github/flash-nand-kit-README.md` 模板）：
 
     | kit 件 | 产物名（filogic.mk 固定名，v25.12.6 源码定案） |
     |---|---|
@@ -128,7 +125,6 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
     | recovery | `openwrt-…-initramfs-recovery.itb`（KERNEL_INITRAMFS_SUFFIX，默认必产出） |
     | sysupgrade（瘦镜像） | `openwrt-…-squashfs-sysupgrade.itb`（镜像名不含 nand 段） |
     | 官方链 fip | `openwrt-…-nand-ddr4-bl31-uboot.fip`（非现役 fip-fit，归档弹药） |
-  - **`passwall-apk`**：=m 运行时安装件（scp + apk add，findings §6.2）。
 - 体积门禁：sysupgrade >28MB 警告 / >29MB 失败（fip-fit 大卷挂死线，22.56/28.25MiB
   实证安全）；recovery >24MB 警告 / >30MB 失败（RAM 装载预算，22.56MiB 可用 / 48MB 挂死）。
 - 命名纪律：**不学 mzwrt 改名 MzWrt 前缀**——文件名 = tftp-root 弹药牌 / uboot 菜单

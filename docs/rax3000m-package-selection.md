@@ -46,9 +46,7 @@ geo 数据实装**官方 feed 版本**（c091498 manifest 实测：geoip 2026100
 
 ## 四、网络与系统能力
 
-> ⚠️ 本节为 2026-11-29 **全功能版**（c091498）的选包清单。run #12 起切瘦镜像路线，
-> 现役清单以仓库根 `.config` 为准（官方默认包集 + LuCI/中文 + ddns/upnp 烤入，
-> PassWall 全家 =m 运行时装）；本节保留作能力清单参考与历史对照。
+> 本节为 2026-11-29 全功能版（c091498）的选包清单，作能力参考；现役清单以仓库根 `.config` 为准。
 
 按现网用途保留：DDNS（现网仅 3322.org 在用；no-ip.com 条目 2026-11-29 拍板弃用，
 `ddns-scripts-services` 含双 provider 仅作备选）、WoL/etherwake、ksmbd-server（现网同款；不引入 samba4 全家桶）、
@@ -80,9 +78,7 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
   ABI 分叉（openssl Config.in help 明示）——实际风险低（ENGINE API 只有显式
   加载引擎的应用才用，普通 TLS 握手不走它），mzwrt 用户群在同基座上无事故
   报告；若运行时 apk 出现 ENGINE 符号链接错误，退路 = 删掉钉线清单里这一项。
-- TLS compression：**无需配置**——真实符号是 `OPENSSL_WITH_COMPRESSION`，
-  无 default = 默认 n（CRIME 缓解上游已达成）。此前写的
-  `OPENSSL_WITH_TLS_COMPRESSION` 是不存在符号（run#14 排查中勘误）。
+- TLS compression：**无需配置**——符号 `OPENSSL_WITH_COMPRESSION` 无 default = 默认 n（CRIME 缓解上游已达成）。
 - uci 侧（`99-rax3000m-custom` #7）：`flow_offloading` + `flow_offloading_hw` + `packet_steering`
   全开——OpenWrt 原生默认全关，不预置则相对 mzwrt 固件 NAT 吞吐回退。双路径设计：
   DIRECT 流吃 PPE 硬件转发，代理流不走 offload（走内核 BBR）属正常。
@@ -110,9 +106,8 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
 - kmod 的 `DEPENDS` 会拖进一串依赖；manifest diff 时逐包核对预期清单。
 - 虚拟包替换：`ip-tiny` 与 `ip-full` 共享虚拟包 `ip`（本分支未采用）。
 - feed 同名包规则：`scripts/feeds install` 按 feeds.conf **顺序首个提供者生效**——
-  官方 feed 在前，`passwall_packages` 追加在后**不覆盖**同名包（c091498 构建实证，
-  修正此前"末尾优先装第三方版本"的预期）。要装第三方新版需把该源在 feeds.conf 置前
-  或对同名包 `scripts/feeds install -f`（可选优化，暂未做）。
+  官方 feed 在前，第三方 feed 追加在后**不覆盖**同名包。要装第三方新版需把该源在
+  feeds.conf 置前，或对同名包 `scripts/feeds install -f`。
 
 ## 八、变更纪律
 

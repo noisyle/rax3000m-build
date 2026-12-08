@@ -41,9 +41,6 @@
 
 ## 四、升级路径
 
-> ⚠️ **本仓库产物尚无成功实刷记录**：唯一一次试刷（c091498）引导失败、排查暂停——
-> 直刷路径对自编译 itb 属未验证，重试前先读 §八。
-
 - 同目标、同设备：`sysupgrade` 直刷；是否保留配置按需要决定，
   跨大版本或换了包集合时建议不保留配置，回到首启预置流程。
 - 从其他底座 / 其他设备固件切来：不假设可直接 sysupgrade；先核对分区布局与校验和，
@@ -93,26 +90,28 @@
 | 项 | 事实 |
 |---|---|
 | 本仓库产物实刷记录 | run #11（main @ `9a7401d`，sysupgrade.itb 68,157,710 B，SHA256 `496212bf…`）**成功上线**，稳定运行于二级路由调试态（详见 findings §五） |
-| 引导链（在役） | **12-05 晚起为挂死态**：stock BL2（`b7e19b2c…`）+ fip-fit（`2821db8d…`）+ 65MB run#11 卷——刷回 fip-fit 后冷启动整机挂死，软通道全关，待 CH341A TTL 救援（**故障档案 `incident-20261205-fipfit-brick.md`**，恢复手册 `ch341a-ttl-rescue-runbook-20261205.md`）。官方三件套曾于 12-04～12-05 稳定引导 run#11（`50aa4a8c…`/`a519e353…`，DDR4 物理验证通过）；实机 RAM=512MB |
+| 引导链（在役） | **12-07 已结案复活（当前态）**：官方 ddr4 preloader（`50aa4a8c…`）+ fip-fit（`2821db8d…`）+ mzwrt 25.12（`MzWrt-20261128`），冷启动 ×3 复验通过，LAN `192.168.10.1`。12-05 挂死态（stock BL2 `b7e19b2c…` + fip-fit + 65MB run#11 卷）已成历史。官方链三件套（`50aa4a8c…`/`a519e353…`）为 12-04～05 救援期已验证组合；实机 RAM=512MB。见故障档案 `incident-20261205-fipfit-brick.md` §结案 与恢复手册 `ch341a-ttl-rescue-runbook-20261205.md` §十一 |
 | c091498 / run #11 早期失败根因 | **fip-fit（2022-2023 社区 uboot）对大卷挂死**（最终形态，非 ~32MiB 截断常数）：65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断、≤28MB 安全；官方链 `ubi read` 读整卷无上限。演化史见 incident 文档 §四 |
 | 官方链软恢复通道 | RESET 上电触发 TFTP recovery（内嵌 serverip=192.168.1.254 + bootfile 名，蓝灯）；`boot_tftp_forever` 无限兜底；**无 web recovery**（RESET 语义=触发 TFTP，非网页）。已实战验证 |
 | bl2/fip 写入边界 | 内核层 dts read-only 全灭 ✓（与 recovery 血统无关）；但 **官方 uboot env 内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` 等，`fw_setenv` 注入 bootcmd 可软触发）——12-05 已实战使用并直接导致挂死事件（TFTP + uboot 层 mtd 写入，哈希命中但冷启动挂死）。**教训：软通道写入后必须冷启动验证；bootloader 手术前必须有串口在位** |
-| 上一代失败件 | c091498 未能引导的根因与 run #11 相同（32MiB cap），**非镜像内容问题**，随官方链上线已间接平反 |
+| 上一代失败件 | c091498 未能引导的根因与 run #11 相同（fip-fit 大卷挂死），非镜像内容问题 |
 
 ## 九、bootloader 恢复体系（FIT，摘要自本地刷机档案）
 
 > 完整步骤与文件 SHA256 见本地档案 rax3000m/README.md 第二节；此处摘要供快速定位。
-> 本文初版称"恢复入口未在已知信息中固化"与本地档案不符，本节修正。
-
 - **前提**：第三方 U-Boot 在位（2024-01 刷入 1027/expand）；本机 uboot 含 `bl2.html` /
   `uboot.html` 页面，**四步全程网页操作**，无需 TTL/SSH
 - **入口**：断电 → 按住 RESET 孔再上电 → 指示灯闪烁后绿灯常亮 → `http://192.168.1.1`
   （电脑固定 IP `192.168.1.2/24`）。⚠️ 必须**手动**按键进入；系统故障自动落入 uboot
   时切勿刷写
 - **四步**：① `bl2.html` 刷 preloader（BL2）→ ② `uboot.html` 刷 fip-fit（换新 uboot）
-  → ③ 再手动进 uboot 刷 initramfs-recovery.itb（进恢复模式，后台 `192.168.10.1`，
-  root 无密码）→ ④ 恢复模式里刷 sysupgrade.itb。⚠️ "能进后台不代表就可以食用了"
-  ——必须刷完第④步
+  → ③ 再手动进 uboot 刷 initramfs-recovery.itb（进恢复模式，root 无密码）→ ④ 恢复模式里
+  刷 sysupgrade.itb。⚠️ "能进后台不代表就可以食用了"——必须刷完第④步。
+  - recovery 后台 IP **双口径**：mzwrt recovery = `192.168.10.1`（上述档案口径）；
+    本项目 run#19 自构建 recovery 受 `files/etc/uci-defaults/99-rax3000m-custom` overlay
+    影响 = `192.168.3.1`（以实机为准）。
+  - recovery = initramfs 内存运行的**完整 LuCI 系统**（含全部功能），非精简工具车；但配置
+    与安装的包掉电即失，故必须第④步 sysupgrade 固化。
 - **preloader DDR 变体**：官方 25.12 拆 DDR3/DDR4 两版，RAX3000M NAND 为 **DDR4**，
   刷错不启动；用自有 BL2（从 mtd0 备份头部 1 MB 提取）可天然规避
 - **救援**：reset 5 秒进 web failsafe；环境变量损坏可 `mtd erase u-boot-env`

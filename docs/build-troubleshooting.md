@@ -78,8 +78,8 @@ config OPENSSL_ENGINE
 ```
 
 `default y` 意味着每一次 `make defconfig` 只要 `.config` 没有显式 n，就把它设回 `y`。
-所以 `.config` 里写 `# CONFIG_OPENSSL_ENGINE is not set` 只是**意图锚点**，不是持久状态。
-注解里"有 select 在强制它"的说法不准确——`default y` 本身就足够，不需要额外 select。
+所以 `.config` 里写 `# CONFIG_OPENSSL_ENGINE is not set` 只是**意图锚点**，不是持久状态；
+`default y` 本身即足以触发回填。
 
 **错误写法（run#15，`119c9a8`）**：
 
@@ -143,8 +143,7 @@ done
   MTK `/dev/crypto` 路径；只关 engine 框架而留这两个模块，属于半套防御。
 - 兼容垫 `OPENSSL_WITH_DEPRECATED=y` 要保留：关闭 engine 后与官方源里 engine-enabled
   编译的包混用才不出运行期问题（mzwrt 也校验这一项）。
-- `OPENSSL_WITH_TLS_COMPRESSION` 是**不存在的符号**；真名 `OPENSSL_WITH_COMPRESSION`
-  默认 n，无需写行（`119c9a8` 已勘误）。
+- `OPENSSL_WITH_TLS_COMPRESSION` 是**不存在的符号**；真名 `OPENSSL_WITH_COMPRESSION` 默认 n，无需写行。
 
 **是否因 PassWall 引起？否。** SSH 克隆两个 passwall feed 全文检索，没有任何 Makefile
 出现 `select OPENSSL_ENGINE`；mzwrt 不用 PassWall 也要写二次 sed，说明这是 25.12
@@ -198,9 +197,8 @@ src-git <feed> <url>^<完整sha>
 
 ## 3.1 案例 A2：条件块符号——撤 PassWall 后的 vacuous 门禁（run#16 / run#17）
 
-run#16 修好"符号行整行消失"后，`OPENSSL_ENGINE` 门禁通过，但 run#17 又红在
-下一项 `CONFIG_OPENSSL_WITH_DEPRECATED=y` 丢失。这次不是钉线问题，而是
-**整个门禁失去了作用对象**：
+撤出 PassWall 后基础镜像不含 libopenssl，`OPENSSL_*` 两个符号都在
+`if PACKAGE_libopenssl` 条件块内，不进 `.config`——门禁失去了作用对象：
 
 **上游 Config.in 的结构（v25.12.6 实证）**：
 
@@ -211,11 +209,9 @@ run#16 修好"符号行整行消失"后，`OPENSSL_ENGINE` 门禁通过，但 ru
 第 310 行: endif
 ```
 
-两个符号都包在 `if PACKAGE_libopenssl` 里。撤出 PassWall 后基础镜像**没有
-libopenssl**，于是两个符号根本不进 `.config`——这正是 run#16 "ENGINE 整行
-消失"的真正原因：不是 Kconfig 随机丢行，是条件块没生效。run#17 里我加的
-echo 兜底把 ENGINE 注释行强制写进去了（门禁通过），但 `WITH_DEPRECATED`
-没兜底，符号不存在 → 门禁红。
+两个符号都包在 `if PACKAGE_libopenssl` 里。撤出 PassWall 后基础镜像没有
+libopenssl，两个符号都不进 `.config`——这就是 run#16 "ENGINE 整行消失"、
+run#17 `WITH_DEPRECATED` 丢失的原因：条件块未生效，而非 Kconfig 随机丢行。
 
 **教训**：MTK `/dev/crypto` 规避以 openssl 存在为前提。没有 openssl 时这套
 门禁 vacuously true，不该无条件校验。修法是**条件化门禁**而非继续钉不存在的

@@ -4,9 +4,12 @@ name: Build bl-mt798x web uboot
 # 背景（findings §6.3 / IR-20261205）：现役 fip-fit 是 2023-09 老构建（U-Boot 2022.07），
 # 存在大卷挂死问题；bl-mt798x 20241115 起（U-Boot 2023.07）含 mainline FIT 支持（#80），
 # 且 webui 全套保留——自构建可跟踪 master 最新修复，产物用于 TTL/官方链软通道刷写试验。
-# ⚠️ 坏块管理语义：bl-mt798x 用 NMBM（非 MTK BMT），与官方 uboot 的 BMT 表互不识别
-# （IR-20261205 §三 L1 次要嫌疑层）。刷写必须 bl2+fip 成对考虑，且只从「可救」环境操作
-# （TTL 串口在位 / 官方链软通道 + 冷启动验证铁律）。
+# ⚠️ 坏块管理语义：NMBM 是 MTK 的坏块重映射机制，BMT 是其存放在 NAND 尾部的映射表——
+# 两者是同一体系的不同层面，不是两套东西。bl-mt798x 与 OpenWrt 官方链同属 NMBM 体系，
+# 差异在分区布局（fixed-parts）与 U-Boot 版本；跨来源组合只要布局语义匹配即可
+# （现役 = 官方 ddr4 preloader + fip-fit，实证稳定）。只有自构建 master 那一对 bl2+fip
+# 需成对刷（DDR 训练参数 + NMBM 视图配套），这不是普适血统规则。刷引导链只从
+# 「可救」环境操作（TTL 串口在位 / 官方链软通道 + 冷启动验证铁律）。
 #
 # 触发：手动（Actions 标签页 → Run workflow）。构建产物仅上传 artifact，不发布 release。
 

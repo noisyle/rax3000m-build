@@ -1,7 +1,7 @@
 # CH341A TTL 救砖 Runbook（2026-12-05）
 
 > 配套文档：`run11-flash-findings-20261205.md` §八（挂死实录与根因）。
-> 状态：设备挂死（fip-fit + stock BL2 + 65MB run#11 卷），本文为 TTL 救援执行手册。
+> 状态：已结案（2026-12-07），现役 = 官方 ddr4 preloader + fip-fit + mzwrt 稳态，冷启动 ×3 通过（见 §十一）。本文为挂死态下的 TTL 救援执行手册。
 
 ## 一、目标与安全逻辑
 
@@ -95,7 +95,7 @@ mtd write fip $loadaddr $filesize
 | `openwrt-…initramfs-recovery.itb` | mzwrt recovery（官方链可引导，备用活系统） | — |
 | `mt7981-…fip-fit.bin` | fip-fit（**改名隐退**，Phase 2 才用） | `2821db8d` |
 | `mt7981_cmcc_rax3000m-bl2.bin` | **bl-mt798x master 自构建 bl2**（238,432B，ATF BL2 含 DDR4 训练参数；与原厂 preloader 不同源，实机训练需 TTL 实测） | `59414d69` |
-| `mt7981_cmcc_rax3000m-fip-fixed-parts.bin` | **bl-mt798x master 自构建 fip**（756,465B，U-Boot 2023.07 + mainline FIT + webui；与上者成对，NMBM 同血统配对） | `c30c0494` |
+| `mt7981_cmcc_rax3000m-fip-fixed-parts.bin` | **bl-mt798x master 自构建 fip**（756,465B，U-Boot 2023.07 + mainline FIT + webui；与上者成对，NMBM/fixed-parts 配套） | `c30c0494` |
 | `programmer-fip-part-2mib-padded.bin` | **编程器专用**：官方 FIP + 0xFF 补齐至恰好 2MiB（fip 分区整镜像，写物理偏移 0x380000；⚠️ 不可走 TFTP） | `5c4aeeaf` |
 | `run12-sysupgrade.itb` | **run#12 瘦镜像**（12,845,326B = 12.25MiB，fip-fit 兼容线内大幅冗余；manifest 148 包 vs run#11 334 包，-56%；sha256 与构建自带校验和对账一致） | `91925355` |
 | `run12-initramfs-recovery.itb` | **run#12 瘦 recovery**（10,747,904B；比 run#11 版 23.66MB 小一半多，官方 uboot bootmenu TFTP 引导首选） | `7ca2eee6` |
@@ -123,7 +123,7 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）——**✅ 已构建并验收**（2026-12-05，CI run#12：sysupgrade.itb 12.25MiB，门禁 [28/29MB] 零警告；manifest 148 包红线全净；双镜像 + passwall-apk 已入库，见 §七）
 2. 瘦镜像刷入（经 run#11 sysupgrade 或 TFTP recovery）
 3. **瘦卷到位后**才把 fip 换回 fip-fit 家族（≤28MB 卷读取已实证安全）——两种选择：
-   a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套 + **大卷挂死疑似已修**（离线证据：FIT 命令集齐全；实测定论需 TTL/刷写后观察）；bl2+fip **必须成对刷**（NMBM 同血统）
+   a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套 + **大卷挂死疑似已修**（离线证据：FIT 命令集齐全；实测定论需 TTL/刷写后观察）；bl2+fip **必须成对刷**（NMBM/fixed-parts 配套，仅限自构建 master 这一对）
    b. 旧 fip-fit（`mt7981-…fip-fit.bin`）：保守选项，无修复
    刷写通道：TTL `mtkupgrade bl2/fip` 或官方链软通道（fw_setenv 注入 + **冷启动验证铁律**）
 4. webui 刷写通道回归 → 后续迭代零引导风险

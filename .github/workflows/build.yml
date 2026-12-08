@@ -27,7 +27,7 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #   ③ recovery → kit 的 initramfs-recovery.itb（默认必产出，见 Verify 注）
 #   ④ sysupgrade → kit 的 squashfs-sysupgrade.itb（两段式：recovery 系统内刷，
 #      直刷 = 无 overlay，12-05 救援实证）
-#   附：nand-ddr4-bl31-uboot.fip = OpenWrt 官方链 fip（BMT），非现役 fip-fit。
+#   附：nand-ddr4-bl31-uboot.fip = OpenWrt 官方链 fip（NMBM/BMT 语义），非现役 fip-fit。
 # ============================================================================
 
 on:

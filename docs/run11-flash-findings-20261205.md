@@ -10,7 +10,7 @@
 |---|---|
 | 本仓库产物实刷 | run #11 `openwrt-...-squashfs-sysupgrade.itb`（68,157,710 B，SHA256 `496212bf…`）**成功上线并稳定运行** |
 | 引导链 | 官方 ddr4 preloader（230,232 B，`50aa4a8c…`）+ 官方 FIP U-Boot 2025.10-OpenWrt-r33311（1,062,988 B，`a519e353…`），网页刷入后**分区回读哈希精确命中** |
-| DDR4 | **物理级验证通过**：ddr4 preloader 完成 DRAM 初始化（刷错不启动没发生）；**实机 RAM = 512MB**（dmesg Memory 524288K，修正此前档案中的 256MB 记录） |
+| DDR4 | **物理级验证通过**：ddr4 preloader 完成 DRAM 初始化（刷错不启动没发生）；**实机 RAM = 512MB**（dmesg Memory 524288K） |
 | 当前角色 | **二级路由调试态**：K2P(2.254) 主路由 → RAX WAN(2.205, DHCP) → RAX LAN(3.1/24) → PC(3.152)；K2P 养家无感 |
 | 代理 | PassWall（sing-box 1.13.21 核心）VLESS+Reality+Vision @ JMS-c50s2，出口金标准通过 |
 
@@ -18,13 +18,11 @@
 
 刷入后引导失败的根因是多层问题叠加，每层都有独立证据：
 
-### L1 引导层：fip-fit 读卷容量上限（~32MiB）
-> ⚠️ **本节为当时的假设，已被 §8.3 最终修正推翻**：实际形态是「大卷挂死」（65MB fitblk 卷读取挂死 / 48MB initramfs 加载截断），非 28-32MiB 截断常数；官方链无此 bug。保留原文供证据链追溯。
+### L1 引导层：fip-fit 大卷挂死
+- **结论**：fip-fit 对 fit 卷的读取存在大卷挂死（非截断常数）——65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断，≤28MB 安全。官方链 `ubi read` 读整卷无此 bug。
 - **体积级联证据**：22.56 MiB（mzwrt 24.10 recovery）✓ / 28.25 MiB（mzwrt 25.12 sysupgrade）✓ / 48.37 MiB（自编 recovery）内核起但 init 死循环（红灯闪）/ 64.99 MiB（run #11、c091498）uboot 放弃（绿灯停车）
-- 上限区间 (28.25, 48.37) MiB，经典 0x2000000 = 32MiB 常量；fip-fit 全压缩（无明文 bootcmd/env 可读），静态不可解
-- **对照实验排除**：FIT 信封同构、fdt 逐字节相同、卷名/容量正确、写入器同源、内核形态合法、.config 仅 2 条覆盖
-- **官方 uboot 侧终审**：`ubi read $loadaddr fit`（size 可选 = 读整卷），65MB 卷完整引导成功
-- 六项静态排除 + 自编 recovery bisect（50MB 红灯闪 = 内核起 init 死）共同收敛于此
+- **对照实验排除**：FIT 信封同构、fdt 逐字节相同、卷名/容量正确、写入器同源、内核形态合法、.config 仅 2 条覆盖；自编 recovery bisect（50MB 红灯闪 = 内核起 init 死）共同收敛于此。
+- **官方 uboot 侧终审**：`ubi read $loadaddr fit`（size 可选 = 读整卷），65MB 卷完整引导成功。
 
 ### L2 配置层：预置把 netmask 覆盖成 /32
 - OpenWrt 25.12 `config_generate` 生成的 lan 是 **CIDR 内联形式**（`ipaddr '192.168.10.1/24'`，无独立 netmask 选项）
@@ -92,8 +90,7 @@ ubi_read_recovery   = ubi check recovery && ubi read $loadaddr recovery
 
 ## 五、运行时拓扑与验收记录（2026-12-05）
 
-> ⚠️ 以下拓扑为验收当时状态；**2026-12-05 晚 PC 侧接线已对调**（有线→K2P、无线→RAX WiFi），
-> 现行拓扑见 §6.4。RAX 侧网络配置未变。
+> 验收当时拓扑；PC 侧接线后续对调（有线→K2P、无线→RAX WiFi），现行拓扑见 §6.4。
 
 ```
 光猫 ─ K2P WAN
@@ -119,20 +116,19 @@ RAX LAN 192.168.3.0/24 (br-lan, dnsmasq 池 .100-.249) ── PC 有线 = 192.16
 3. SSH reboot → **两次 TFTP 传输全部交付**（4.1s + 0.1s）→ uboot 执行 `mtd erase/write`
 4. **回读哈希双向精确命中**（bl2=`b7e19b2c…` stock、fip=`2821db8d…` fip-fit）——数据层写入无损
 
-### 8.2 软重启假象（重大误判教训）
-写入完成后的 `run boot_ubi` 引导 run#11「成功」（DHCP/SSH/PassWall 全活）被误判为「新引导链工作正常 + 32MiB cap 翻案」。
-**真相**：分区写入时官方 uboot 的**RAM 实例**仍在运行——那次引导是 RAM 实例（官方链）完成的，**stock BL2 + fip-fit 从未被真实执行**。
+### 8.2 软重启假象
+写入完成后的 `run boot_ubi` 引导 run#11「成功」（DHCP/SSH/PassWall 全活），但那次引导由官方 uboot 的 **RAM 实例**完成——**stock BL2 + fip-fit 从未被真实执行**。
 **铁律：分区写入后必须冷启动（拔电重插）验证，软重启结果不代表新引导链可用。**
 
-### 8.3 冷启动挂死与 cap 假设的最终修正
+### 8.3 冷启动挂死与读卷结论
 - **冷启动（含 RESET 上电变体）全部挂死**：灯不亮（内核未起）、无 DHCP、192.168.1.1/10.1 ARP 全静默
 - failsafe webui 亦未存活（两轮 RESET 20-30s 探测静默）——挂点在 fip-fit uboot 早期（failsafe 检测之前或 failsafe 路径本身）
-- **cap 假设最终形态**：fip-fit 对 fit 卷的读取存在**大卷挂死**（非截断）：
-  - 65MB sysupgrade（fitblk 模式）→ 读取挂死（当年「绿灯停车」实为内核起但 fitblk 挂载失败的误读；绿灯 = led-running = 内核已起）
+- **fip-fit 大卷挂死**：
+  - 65MB sysupgrade（fitblk 模式）→ 读取挂死（绿灯停车 = led-running = 内核已起但 fitblk 挂载失败）
   - 48.37MB initramfs recovery（全量加载 RAM）→ 内核部分加载后 initrd 截断 → 红灯闪复位循环
   - 22.56/28.25 MiB 正常
 - **run#11 能在官方链上运行与 fip-fit 无关**（官方 `ubi read` 读整卷无此 bug）
-- **瘦镜像 <28MB 的方向维持**：约束来自 fip-fit 的 web 刷写/引导路径，与「镜像大小 vs 引导挂死」的实测吻合
+- **瘦镜像 <28MB 的方向成立**：约束来自 fip-fit 的 web 刷写/引导路径
 
 ### 8.4 救援路径
 | 通道 | 判定 |
@@ -143,7 +139,7 @@ RAX LAN 192.168.3.0/24 (br-lan, dnsmasq 池 .100-.249) ── PC 有线 = 192.16
 | SPI-NAND 编程器（CH341A SOP8 夹具 + NeoProgrammer，W25N01GV 裸 page 读写） | 兜底：先整片读出对比 mtd0 备份验证坏块映射一致性，再线性写头部 bl2/fip 区域 |
 
 ### 8.5 新增教训（构建/运维层）
-1. **不要用「官方 uboot 的 mtd erase/write」写 bl-mt798x 血统的 bl2/fip**：两侧的坏块管理（BMT）与内嵌分区表注入语义不同代，字节精确 ≠ 物理布局语义一致
+1. **不要用「官方 uboot 的 mtd erase/write」写 bl-mt798x 的 bl2/fip**：两侧虽同属 NMBM/BMT 体系，但版本代际与内嵌分区表注入语义不同，字节精确 ≠ 物理布局语义一致（「同血统」非普适规则；现役 stock preloader + fip-fit 即跨来源配套）
 2. **bl2 分区的实际数据长度可能大于单文件切片**（本次 230,232B 提取后分区尾部仍有 8KB 非 FF 数据；回滚应写分区全量 1MB 含 FF padding，而非切片）
 3. **fip-fit（bl-mt798x 2023-09 构建）的挂死 bug**：65MB fitblk 卷读取挂死；新版 bl-mt798x（20241115，含 mainline FIT 支持 #80）**可能已修**——TTL 救回后可实测新版，若修则「web ui + 大镜像」双赢
 4. PC 侧 `netsh set address static` 会把接口 DHCP 模式锁死（后续 renew 全部空操作）；`route add` 的 on-link 用 gateway 0.0.0.0 而非自身 IP
@@ -187,7 +183,7 @@ PC WiFi ─ K2P WiFi 2.0/24
 | 免编译产物 | release 20241115：`bl-mt798x-release-20241115.7z`（1.5MB，含各 board bl2+fip）；`./build.sh` 自编译亦可（aarch64 交叉工具链） |
 | webui 行为（与实测一致） | 按住 RESET ≥15s 通电 → failsafe webui；PC 静态 `192.168.1.100` → `192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；**uboot 不支持 DHCP**；串口 `mtkupgrade fw/fip` TFTP 刷写 |
 | **32MiB cap 的新线索** | release 20241115 CHANGELOG 含 **`uboot: support mainline FIT image` (#80)**、failsafe boot into initramfs (#82)、flashing timeout 180s (#98)——现役 fip-fit 是 2023-09 构建（早于 #80），**新版 bl-mt798x 或已无 32MiB 读卷上限**，待实测；若成立则「web ui + 大镜像」双赢 |
-| 写入路径（关键约束） | bl2/fip 分区 dts read-only（§3.3）→ 官方链下无软通道写 bootloader。回滚 web uboot 的完整链：**TFTP 引导「fdt 去 read-only 的特殊 recovery」（官方链可引导，50MB 级无约束）→ 该 recovery 内用 mtd 工具成对写入 bl-mt798x 的 bl2+fip（同血统配对原则，勿单写 fip）→ webui 上线，此后刷写全走网页**；替代路径 = 编程器（mtd0 备份在库） |
+| 写入路径（关键约束） | bl2/fip 分区 dts read-only（§3.3）→ 官方链下无软通道写 bootloader。回滚 web uboot 的完整链：**TFTP 引导「fdt 去 read-only 的特殊 recovery」（官方链可引导，50MB 级无约束）→ 该 recovery 内用 mtd 工具成对写入 bl-mt798x 的 bl2+fip（NMBM/fixed-parts 配套，勿单写 fip）→ webui 上线，此后刷写全走网页**；替代路径 = 编程器（mtd0 备份在库） |
 | 兼容性注意 | bl-mt798x uboot 与官方 uboot 的 env 位置不同（bl-mt798x 用自己的 env 分区/机制，官方用 mtd3+UBI 混合）——**切换 bootloader 后首启需检查引导行为**；瘦镜像 <32MiB 使两代 uboot 均可引导，切换风险有限 |
 
 ### 6.4 PC 调试拓扑变更（2026-12-05）

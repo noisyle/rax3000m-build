@@ -17,15 +17,15 @@
 | 2 | 自编 recovery 48.37 MiB：内核起但 init 死循环（红灯闪） | fip-fit（U-Boot 2022.07 老构建）读大 fitblk 卷截断/损坏 → initramfs 破坏 | **引导链侧**（fip-fit 老化） | 根因实证（findings §四 cap 演化史）；官方链无此问题 |
 | 3 | run#11 65 MiB：fip-fit 绿灯停车放弃引导 | 同上，超出读取上限 | 同上 | 同上；IR-20261205 即此根因链的终局 |
 
-**反证（固件质量无败绩的关键证据）**：同一个 run#11（65 MiB 卷）在**官方 BL2 + 官方 FIP** 引导链下 DHCP / SSH / PassWall 全部正常工作（12-04~05 实跑，IR 文档 T4）。固件逻辑从未出过错——错的从来都是「大卷 × 老 fip-fit」这个组合。
+**固件质量证据**：同一个 run#11（65 MiB 卷）在**官方 BL2 + 官方 FIP** 引导链下 DHCP / SSH / PassWall 全部正常工作（12-04~05 实跑，IR 文档 T4）。问题始终出在「大卷 × 老 fip-fit」组合，不在固件逻辑。
 
 **MzWrt 正常的两个原因**：
 - a) 镜像天然小：22.56 MiB（24.10 recovery）/ 28.25 MiB（25.12 sysupgrade），恰好落在 fip-fit 实证安全域内；
-- b) 链配套纪律：Flash-NAND 教程 = fip-fit + preloader + recovery + sysupgrade **同血统成对**交付（NMBM 语义一致），不存在混搭错位。
+- b) 链配套纪律：Flash-NAND 教程 = preloader + fip-fit + recovery + sysupgrade **分区布局语义配套**交付——注意这是跨来源组合（现役即 stock/mzwrt preloader `50aa4a8c` + bl-mt798x 的 fip-fit `2821db8d`），只要布局语义匹配即可，不存在混搭错位。⚠️「bl2+fip 必须成对刷」仅限自构建 master 那一对（NMBM/fixed-parts 同源），非普适血统规则。
 
 **fip-fit 实证安全域**：`(22.56, 28.25] MiB` 之外皆翻车（上限疑为 32 MiB 常量）。注意两个位置：mzwrt 25.12 sysupgrade（28.25 MiB）**贴着安全域上缘**跑；run#12（12.25 MiB）在域中心，**对任何引导链都有 2.3 倍裕度**。
 
-## 二、Point 2：体积对比（含「MzWrt 更小」的时效修正）
+## 二、体积对比
 
 | 固件 | 实测体积 | 代理栈 | 引导链 | 实跑记录 |
 |---|---|---|---|---|
@@ -37,7 +37,7 @@
 - 「MzWrt 小于自编译」对 **run#11 成立**（28.25 < 48.37 / 65.00）——用户印象准确；
 - 对 **run#12 不成立**（12.25 < 28.25，小 16 MiB）——瘦镜像路线把结论反转了；
 - 差额解释：mzwrt 多出的 ~16 MiB ≈ OpenClash + AGH + 全家桶烤入。run#12 的等价能力在运行时：sing-box 15.6 MB apk 装进 114 MiB ubi 卷的自由空间，**镜像体积与代理功能解耦**——镜像小保引导兼容域，卷大保安装空间，两头占全。
-  **「两头占全」精确化（2026-12-06 补账）**：占全的是「引导域 + 管理自由」两个维度；**总闪存占用维度 mzwrt 优**——squashfs-xz 烤入（~40MiB 原始压成 16）vs overlay 解压直存（sing-box 裸二进制 ~27MB + geo，UBIFS 压不动 Go 二进制），装完总占用 ~52 vs 28.25 MiB。该维度在 114 MiB ubi 上不构成约束（双方均富余一倍+），仅在 16MB flash 设备上是硬约束（K2P → ShellCrash 核进 RAM 路线）。反事实：若烤入 9 件压总占用，fit ≈ 32 MiB > 28.25 安全线 = 回到 run#11 老路拆砖案防线——总占用大是故意转移到无约束维度的代价，非失误。
+  占全的是「引导域 + 管理自由」两个维度；**总闪存占用维度 mzwrt 优**——squashfs-xz 烤入（~40MiB 原始压成 16）vs overlay 解压直存（sing-box 裸二进制 ~27MB + geo，UBIFS 压不动 Go 二进制），装完总占用 ~52 vs 28.25 MiB。该维度在 114 MiB ubi 上不构成约束（双方均富余一倍+），仅在 16MB flash 设备上是硬约束（K2P → ShellCrash 核进 RAM 路线）。反事实：若烤入 9 件压总占用，fit ≈ 32 MiB > 28.25 安全线 = 回到 run#11 老路拆砖案防线——总占用大是故意转移到无约束维度的代价，非失误。
 
 **附：run#11（65 MiB）为何比 mzwrt 大 36.75 MiB——定量分解**（53a9de4 配置 + 334 包 manifest 实证；单项为典型值估算，实测锚点 = sing-box apk 15.6 MB 与镜像总体积）：
 
@@ -130,4 +130,4 @@ run#12 不放（角色不符）。
    - **fip-fit 兼容性参照系**：≤28.25 MiB 实证安全域，run#12 的 12.25 MiB 在域中心——即使将来误回旧 fip-fit 也安全；
    - **现成品 fallback**：若自编译线上出问题，mzwrt 链是被 ~5 天主网关实跑验证过的退路（fip-fit + 自家镜像全家桶现成）；
    - **活体对照**：同底座周更，可长期观察上游包集/OpenClash/AGH 版本演化，指导 run#12 运行时选型。
-3. **mzwrt 的成功要素已被 run#12 吸收**：体积纪律（12 MB + CI 门禁）与链配套纪律（自构建 bl2+fip 成对刷、NMBM 同血统）——这两条正是「MzWrt 正常、自编译翻车」差异的制度化版本。
+3. **mzwrt 的成功要素已被 run#12 吸收**：体积纪律（12 MB + CI 门禁）与链配套纪律（保持现役 preloader + fip-fit 的布局语义配套；若将来自构建 master 换引导链，则那一对 bl2+fip 需成对刷）——这两条正是「MzWrt 正常、自编译翻车」差异的制度化版本。
