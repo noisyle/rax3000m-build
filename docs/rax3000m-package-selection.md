@@ -71,9 +71,18 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
 
 - `CONFIG_PACKAGE_kmod-nft-offload=y`：fw4 flowtable 内核支撑，`flow_offloading_hw`
   （MT7981 PPE 硬件 NAT）必需；DEVICE_PACKAGES 不含它，必须显式勾选（mzwrt workflow 同款校验）。
-- `# CONFIG_OPENSSL_ENGINE is not set` + `# CONFIG_OPENSSL_WITH_TLS_COMPRESSION is not set`：
-  规避 MTK `/dev/crypto` 不稳路径（mzwrt 明示关闭 AFALG/devcrypto engine）；TLS compression
-  关闭兼作 CRIME 缓解。libopenssl3 已随 ddns-scripts 进镜像——引擎 ≠ 功能，curl/ddns 普通 TLS 不受影响。
+- `OPENSSL_ENGINE` 显式关闭（mzwrt 同款）：规避 MTK `/dev/crypto` 不稳路径。
+  **run#14 教训**：25.12 上这行 not set 会被 `make defconfig` 回填 =y（mzwrt
+  workflow 注释同款实测），保持关闭靠 build.yml Defconfig 步的**二次钉线**
+  （defconfig → sed 钉回 → 二次 defconfig → 复验）；`OPENSSL_WITH_DEPRECATED`
+  默认 y 作为与官方 feed 包的兼容垫（build.yml 校验防漂移）。
+  注意：engine 关闭后本地 libopenssl 与官方源编译的 engine-enabled 库存在理论
+  ABI 分叉（openssl Config.in help 明示）——实际风险低（ENGINE API 只有显式
+  加载引擎的应用才用，普通 TLS 握手不走它），mzwrt 用户群在同基座上无事故
+  报告；若运行时 apk 出现 ENGINE 符号链接错误，退路 = 删掉钉线清单里这一项。
+- TLS compression：**无需配置**——真实符号是 `OPENSSL_WITH_COMPRESSION`，
+  无 default = 默认 n（CRIME 缓解上游已达成）。此前写的
+  `OPENSSL_WITH_TLS_COMPRESSION` 是不存在符号（run#14 排查中勘误）。
 - uci 侧（`99-rax3000m-custom` #7）：`flow_offloading` + `flow_offloading_hw` + `packet_steering`
   全开——OpenWrt 原生默认全关，不预置则相对 mzwrt 固件 NAT 吞吐回退。双路径设计：
   DIRECT 流吃 PPE 硬件转发，代理流不走 offload（走内核 BBR）属正常。

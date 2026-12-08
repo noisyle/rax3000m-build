@@ -10,7 +10,9 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #   - 改名 openwrt→MzWrt：文件名 = tftp-root 弹药牌 / uboot 菜单取货牌，不可改；
 #   - GitHub Release 发布：与 uboot.yml 同口径，只发 artifact（不公开分发固件）；
 #   - /mnt 大盘工作区与 config 独立仓库：单仓库单设备，复杂度不值；
-#   - DCW 黑名单二次 defconfig：本 .config 全显式锁定 + 防呆 grep 已覆盖。
+#   - DCW 黑名单列表（libdcw* / br-netfilter 等）：本 .config 不含这些包，无对象可禁。
+#     但其「二次 defconfig」机制本身已采纳（见 Defconfig 步）：run#14 实证
+#     OPENSSL_ENGINE 会被 25.12 defconfig 回填，靠二次钉线保持关闭。
 #
 # 瘦镜像铁律（run #12/#13，.config 头注详证）：
 #   - sysupgrade ≤28MB（fip-fit 大卷挂死线：22.56/28.25MiB 实证安全，48/65MB 挂死）；
@@ -145,9 +147,34 @@ jobs:
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
 
-      - name: Defconfig
+      # mzwrt 同款二次钉线。依据：mzwrt-25-12 rax3000m-openwrt.yml「Configuration
+      #   Customization」注释原话——「25.12 实测：个别 feed 包可能在 defconfig 后被
+      #   重新勾上」；run#14 实证我方同样中招（.config 显式
+      #   「# CONFIG_OPENSSL_ENGINE is not set」经一次 defconfig 被回填 =y，
+      #   Verify 门禁 1 分钟红）。机制：首次 defconfig → sed 钉回 not set →
+      #   二次 defconfig → 复验仍为 y/m 则报错并打印现场（= 有 select 强制，
+      #   属上游/feed 漂移，需人工评估）。
+      - name: Defconfig (two-pass pin)
         working-directory: openwrt
-        run: make defconfig
+        run: |
+          set -euo pipefail
+          make defconfig
+          pins=(
+            CONFIG_OPENSSL_ENGINE
+          )
+          for sym in "${pins[@]}"; do
+            sed -i "s/^${sym}=.*/# ${sym} is not set/" .config
+            grep -q "^# ${sym} is not set$" .config || echo "# ${sym} is not set" >> .config
+          done
+          make defconfig
+          for sym in "${pins[@]}"; do
+            if grep -q "^${sym}=y" .config || grep -q "^${sym}=m" .config; then
+              echo "::error::${sym} 钉线失败：二次 defconfig 后仍为 y/m——有 select 在强制它（上游/feed 漂移），需人工评估"
+              grep -E "^${sym}=|^# ${sym} is not set" .config || true
+              exit 1
+            fi
+            echo "OK pin: ${sym}"
+          done
 
       # 防呆：defconfig 若静默丢弃设备符号（例如缺少 TARGET_MULTI_PROFILE=y），
       # 构建会回退到 filogic 默认机型 openwrt_one——白白浪费 3.5 小时。
@@ -212,8 +239,11 @@ jobs:
             || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
           echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
           grep -q '^# CONFIG_OPENSSL_ENGINE is not set' .config \
-            || { echo '::error::OPENSSL_ENGINE 未锁定关闭（MTK /dev/crypto 不稳路径规避失效）——defconfig 回填了 =y？检查是否有包 select 了它'; exit 1; }
-          echo 'OK: OPENSSL_ENGINE 显式关闭（mzwrt 同款 MTK 规避项）'
+            || { echo '::error::OPENSSL_ENGINE 未锁定关闭（MTK /dev/crypto 不稳路径规避失效）——Defconfig 步二次钉线失效，有 select 在强制它，查该步打印的现场'; exit 1; }
+          echo 'OK: OPENSSL_ENGINE 显式关闭（mzwrt 同款，二次钉线保持）'
+          grep -q '^CONFIG_OPENSSL_WITH_DEPRECATED=y' .config \
+            || { echo '::error::OPENSSL_WITH_DEPRECATED 丢失：engine 关闭后 deprecated API=y 是与官方 feed 包的兼容垫（mzwrt 同款校验），上游默认漂移需在 .config 显式补写'; exit 1; }
+          echo 'OK: OPENSSL_WITH_DEPRECATED（engine-off 兼容垫，mzwrt 同款）'
 
       - name: Download sources
         working-directory: openwrt

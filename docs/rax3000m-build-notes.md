@@ -19,7 +19,7 @@ Checkout
 → Apply config（仓库根 .config → openwrt/.config）
 → Apply rootfs overlay（files/ → openwrt/files/）
 → make defconfig
-→ Verify target device（11 项快速失败）
+→ Verify target device（13 项快速失败）
 → make download -j8 + <1KB 残件清理（mzwrt 同款）
 → make -j$(nproc) || make -j1 V=s
 → Collect Flash-NAND kit（三件套 + 官方链 fip + 溯源件 + 指纹 + README）
@@ -31,7 +31,7 @@ Checkout
 `concurrency` 防并发：同分支重复触发会自动取消上一次构建（mzwrt 同款）。
 定时 cron 在 workflow 内注释保留，未启用（60 天无活动会被 GitHub 自动停用）。
 
-## 二、防呆校验（Verify target device，11 项）
+## 二、防呆校验（Verify target device，13 项）
 
 `make defconfig` 会**静默丢弃**不满足条件的符号；若不校验，可能构建出默认机型 `openwrt_one`
 或缺关键包的固件，白费约 3.5 小时。CI 在 1 分钟内快速失败：
@@ -49,6 +49,13 @@ Checkout
 | 9 | `CONFIG_PACKAGE_ddns-scripts=y` | 主路由身份烤入项（DDNS 远程生命线），丢失 = 重刷后失联窗口 |
 | 10 | `CONFIG_PACKAGE_miniupnpd-nftables=y` | 主路由身份烤入项（烤入≠运行，99-custom 默认关） |
 | 11 | `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | kit 的 recovery 件产出前提；mediatek 默认 y（USES_INITRAMFS），变红 = 上游默认漂移 |
+| 12 | `CONFIG_PACKAGE_kmod-nft-offload=y` | `flow_offloading_hw`（MT7981 PPE 硬件 NAT）的 flowtable 内核支撑；DEVICE_PACKAGES 不含它，丢了 = MTK 硬件转发不生效（2026-12-08 MTK 优化集） |
+| 13 | `# CONFIG_OPENSSL_ENGINE is not set`（+ `OPENSSL_WITH_DEPRECATED=y` 兼容垫） | 规避 MTK `/dev/crypto` 不稳路径（mzwrt 同款）；**保持关闭靠 Defconfig 步二次钉线**（见 §三），此处变红 = 钉线失效，有 select 强制（2026-12-08，run#14 实证） |
+
+> run#14 教训（2026-12-08）：`OPENSSL_ENGINE` 的显式 not set 会被 25.12 的
+> `make defconfig` 回填 =y——mzwrt-25-12 workflow 注释原话「25.12 实测：个别 feed
+> 包可能在 defconfig 后被重新勾上」。解法 = Defconfig 步「defconfig → sed 钉回 →
+> 二次 defconfig → 复验」两段式（mzwrt 同款），Verify 只兜底。
 
 > K2P 分支的防呆还查 DTS 布局与 `kmod-nft-tproxy` / `kmod-tun` / eip93；
 > 本分支无 DTS 覆盖、不需要透明代理内核模块，故不套用那六项。
