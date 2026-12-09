@@ -1,9 +1,17 @@
 name: Build bl-mt798x web uboot
 
-# 自构建 web 版 uboot（hanwckf/bl-mt798x：MTK 原厂 ATF + U-Boot + 简易 webui）。
-# 背景（findings §6.3 / IR-20261205）：现役 fip-fit 是 2023-09 老构建（U-Boot 2022.07），
-# 存在大卷挂死问题；bl-mt798x 20241115 起（U-Boot 2023.07）含 mainline FIT 支持（#80），
-# 且 webui 全套保留——自构建可跟踪 master 最新修复，产物用于 TTL/官方链软通道刷写试验。
+# 自构建 bl-mt798x FIP（hanwckf/bl-mt798x 上游原版：MTK 原厂 ATF + U-Boot + 简易 webui）。
+# 定位（2026-12-09 口径重定）：本流水线 = 上游原版本地复现构建，产物 fixed-parts 变体
+# （c30c0494）。现役 fip-fit（2821db8d，2025-02-08 分发打包）= 1715173329 改版，基于
+# 2022.07 稳定版，额外加了 DHCP 自动下发 + 增强 webui（上游原版无 DHCP，需静态 IP）。
+# 故本流水线相对现役：丢 DHCP + 增强 webui，且同样不走主线（bl-mt798x 独立 fork）——
+# 三头落空，无升级动机；仅作应急备份构建链，产物默认不用于现役机。
+# 现役组合 = 官方 ddr4 preloader 50aa4a8c + 改版 fip-fit，冷启动 ×3 实证稳定。
+# 自构建 bl2（59414d69）配现役 fip-fit 实测 System halt!（M2.5，早于 U-Boot），
+# 12-07 已清场，不要在现役机上混搭。
+# 旧口径「现役 fip-fit = 2023-09 老构建、大卷挂死」已废弃：banner 的 Sep 18 2023 是
+# U-Boot 编译日期，分发打包日期为 2025-02-08；12-05 变砖真因是 BL2 更换（incident §三），
+# 非镜像大小（详见 findings §二 L1 / §6.3）。
 # ⚠️ 坏块管理语义：NMBM 是 MTK 的坏块重映射机制，BMT 是其存放在 NAND 尾部的映射表——
 # 两者是同一体系的不同层面，不是两套东西。bl-mt798x 与 OpenWrt 官方链同属 NMBM 体系，
 # 差异在分区布局（fixed-parts）与 U-Boot 版本；跨来源组合只要布局语义匹配即可

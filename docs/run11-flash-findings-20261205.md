@@ -178,13 +178,15 @@ PC WiFi ─ K2P WiFi 2.0/24
 ### 6.3 web 版 uboot 调研结论（bl-mt798x）
 | 项 | 结论 |
 |---|---|
-| 来源锁定 | fip-fit（banner `U-Boot 2022.07 Sep 18 2023`，分发打包 2025-02-08）= **hanwckf/bl-mt798x** 工程（MTK 原厂 ATF + uboot + 简易 webui）构建；`fit` 变体本身即主线 FIT 支持版（245.56KB，区别于 stock/expand 的 691KB）；usage 文档 `cmi.hanwckf.top/p/mt798x-uboot-usage` |
+| 来源锁定 | fip-fit（banner `U-Boot 2022.07 Sep 18 2023`，分发打包 2025-02-08）= **1715173329 改版**，源自 hanwckf/bl-mt798x（MTK 原厂 ATF + uboot），基于 2022.07 稳定版并加了 DHCP 自动下发；`fit` 变体即主线 FIT 支持版（245.56KB，区别于 stock/expand 的 691KB）；分发说明见 drive.wrt.moe/uboot/mediatek + 转载（netshare.jizhiku.net/archives/1220），上游 usage `cmi.hanwckf.top/p/mt798x-uboot-usage` |
 | board | **`SOC=mt7981 BOARD=cmcc_rax3000m`**（SPI-NAND 版官方支持，默认 IP 192.168.1.1；emmc 版为 `cmcc_rax3000m-emmc`） |
-| 免编译产物 | release 20241115：`bl-mt798x-release-20241115.7z`（1.5MB，含各 board bl2+fip）；`./build.sh` 自编译亦可（aarch64 交叉工具链） |
-| webui 行为（与实测一致） | 按住 RESET ≥15s 通电 → failsafe webui；PC 静态 `192.168.1.100` → `192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；**uboot 不支持 DHCP**；串口 `mtkupgrade fw/fip` TFTP 刷写 |
+| 免编译产物 | release 20241115：`bl-mt798x-release-20241115.7z`（1.5MB，含各 board bl2+fip）；`./build.sh` 自编译亦可（aarch64 交叉工具链）。⚠️ 自编译产物 = **上游原版**（无 DHCP），与现役 1715173329 改版不等价 |
+| webui 行为（与实测一致） | 按住 RESET ≥5-15s 通电 → failsafe webui；`192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；串口 `mtkupgrade fw/fip` TFTP 刷写。**DHCP：现役改版支持自动下发（PC 无需静态 IP，教程实证直接进 192.168.1.1）；上游原版不支持、需静态 192.168.1.100**——两者不可混为一谈 |
 | **FIT 支持与版本口径** | release 20241115 CHANGELOG 含 **`uboot: support mainline FIT image` (#80，2024-09-10 合并)**、failsafe boot into initramfs (#82)、flashing timeout 180s (#98)。现役 fip-fit 分发打包 2025-02-08，晚于 #80；issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题。32MiB 数字来自该 issue 他人串口日志的内存布局推导，非本项目源码常量，也非精确标定阈值 |
 | 写入路径（关键约束） | bl2/fip 分区 dts read-only（§3.3）→ 官方链下无软通道写 bootloader。回滚 web uboot 的完整链：**TFTP 引导「fdt 去 read-only 的特殊 recovery」（官方链可引导，50MB 级无约束）→ 该 recovery 内用 mtd 工具成对写入 bl-mt798x 的 bl2+fip（NMBM/fixed-parts 配套，勿单写 fip）→ webui 上线，此后刷写全走网页**；替代路径 = 编程器（mtd0 备份在库） |
 | 兼容性注意 | bl-mt798x uboot 与官方 uboot 的 env 位置不同（bl-mt798x 用自己的 env 分区/机制，官方用 mtd3+UBI 混合）——**切换 bootloader 后首启需检查引导行为**；瘦镜像 <32MiB 使两代 uboot 均可引导，切换风险有限 |
+
+**uboot.yml 自构建流水线的定位（2026-12-09 检讨结论）**：本流水线 clone 的是 **hanwckf/bl-mt798x 上游原版 master**，产物 fixed-parts 变体（`c30c0494`）。相对现役 1715173329 改版 fip-fit，它**丢 DHCP 自动下发 + 增强 webui**（上游原版需静态 IP），同时 bl-mt798x 是独立 fork、同样不跟主线——三头落空，无升级动机。现役 fip-fit 来自第三方分发（drive.wrt.moe），本地自构建产物不等价、不可直接替换；其唯一价值是**应急可复现构建链**（分发源失效或需定制布局时的兜底）。产物默认不用于现役机；自构建 bl2 配现役 fip-fit 实测 halt（M2.5），12-07 已清场。
 
 ### 6.4 PC 调试拓扑变更（2026-12-05）
 ```

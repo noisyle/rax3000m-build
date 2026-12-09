@@ -11,10 +11,12 @@
 | `openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-preloader.bin` | BL2 / preloader（本机 = DDR4 / 512MB） | Flash-NAND 第①步（web uboot `bl2.html`）；官方链 uboot 菜单 bl2 项 |
 | `openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb` | recovery：initramfs 内存运行的完整 LuCI 系统（含全部功能），rootfs 在 RAM、掉电清空、配置不落盘 | 正常刷机：现役 fip-fit 的 **uboot webui**（`uboot.html` 上传）；救援：fip-fit 菜单 6「Load image」/ 官方链 TFTP recovery |
 | `openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb` | 系统卷（瘦镜像，run#19 实测 12.5 MiB） | Flash-NAND 第④步（**必须在 recovery/webui 内 sysupgrade**，直刷无 overlay）；uboot 菜单 ubi 写入项 |
-| `openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-bl31-uboot.fip` | OpenWrt 官方链 fip（NMBM/BMT 语义） | ⚠️ **非现役 fip**——现役 fip = fip-fit（`2821db8d`，`uboot.yml` 产物）。本件仅作官方链弹药归档 |
+| `openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-bl31-uboot.fip` | OpenWrt 官方链 fip（NMBM/BMT 语义） | ⚠️ **非现役 fip**——现役 fip = fip-fit（`2821db8d`，drive.wrt.moe 1715173329 改版，非 `uboot.yml` 自构建的 upstream 原版）。本件仅作官方链弹药归档 |
 
 > 刷写入口口径：正常刷机全程走 fip-fit 的 webui（`bl2.html` / `uboot.html`，RESET 键进 `192.168.1.1`），
-> **不需要** TTL/SSH/TFTP 菜单。菜单 6「Load image」是 TFTP 救援口径，非正常刷机路径。
+> **不需要** TTL/SSH/TFTP 菜单；现役改版 fip-fit 支持 DHCP 自动下发，PC 无需静态 IP 即可进 webui
+> （上游原版 bl-mt798x 无 DHCP、需静态 `192.168.1.100`，`uboot.yml` 自构建产物属后者）。
+> 菜单 6「Load image」是 TFTP 救援口径，非正常刷机路径。
 > recovery 后台 IP 双口径：mzwrt recovery = `192.168.10.1`；run#19 自构建 recovery 受
 > `files/etc/uci-defaults/99-rax3000m-custom` overlay 影响为 `192.168.3.1`（以实机为准）。
 

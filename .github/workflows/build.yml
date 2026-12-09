@@ -16,7 +16,8 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #     会在 Verify 步红；排障时对照 mzwrt 同版本脚本，见 docs/build-troubleshooting.md。
 #
 # 瘦镜像铁律（run #12/#13，.config 头注详证）：
-#   - sysupgrade ≤28MB（fip-fit 大卷挂死线：22.56/28.25MiB 实证安全，48/65MB 挂死）；
+#   - sysupgrade ≤28MB（风险规避纪律，非精确物理边界：22.56/28.25MiB 实证正常、48/65MB 未生效；
+#     「读大卷挂死」旧归因缺串口证据且与 12-05 halt 在 BL2 阶段矛盾，见 incident §三）；
 #   - PassWall 供给演进：run#12/#13 全家 =m（编不装）→ 9533320 全撤（纯基础
 #     镜像）→ 2026-12-08 晚 run#19 运行时装回成功后重新供料 → 同日二次审计按
 #     「只烤运行时装 app 必需且官方源没有的包」收敛定案：烤入 chinadns-ng /
@@ -312,7 +313,7 @@ jobs:
       # 同时 = tftp-root 弹药牌同族命名 → kit 文件可对号入座，不改名。
       # 本机 = NAND + DDR4/512MB（findings 实证），kit 只取 ddr4 两件；
       # ddr3/emmc 变体留在 bin/targets 不随 kit 发布（刷错 DDR 变体不启动）。
-      # 现役 fip = fip-fit（2821db8d，uboot.yml 产物），kit 的 fip 是官方链件，
+      # 现役 fip = fip-fit（2821db8d，drive.wrt.moe 1715173329 改版），kit 的 fip 是官方链件，
       # 仅作官方链弹药归档——README 里明确警告勿顶替 fip-fit 牌。
       # ============================================================================
       - name: Collect Flash-NAND kit
@@ -365,24 +366,25 @@ jobs:
           echo "=== kit 清单 ==="
           ls -lah "$KIT"
 
-      # 瘦镜像体积门禁（run #12 新增，findings §八 教训的构建侧落地；2026-12-07
-      # 补 recovery 线）：
-      # - sysupgrade.itb ≤28MB 是 fip-fit（web 版 uboot）读卷的安全线（22.56/28.25
-      #   MiB 实证安全，48/65MB 挂死）。预算 ~20MB：超 28MB 警告、超 29MB 直接失败。
+      # 瘦镜像体积门禁（run #12 新增，2026-12-09 口径重定；文件头注详证）：
+      # - sysupgrade.itb ≤28MB 是风险规避纪律，非精确物理边界——体积级联观测
+      #   （22.56/28.25 MiB 正常、48/65 MB 未生效），32MiB 数字来自 bl-mt798x
+      #   issue #153 他人串口日志的内存布局推导，非本项目源码常量、非标定阈值。
+      #   预算 ~20MB：超 28MB 警告、超 29MB 直接失败。
       # - initramfs-recovery.itb 从 RAM 引导（512MB 实机）：22.56MiB（mzwrt 24.10）
-      #   实证可用、48MB 截断挂死——超 24MB 警告、超 30MB 失败（预算 ~11MB）。
+      #   实证可用、48MB 全量加载越界（issue #153 同类现象）——超 24MB 警告、超 30MB 失败。
       - name: Firmware size gate
         run: |
           SYSCFG_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
           REC_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb
           SZ=$(stat -c%s "$SYSCFG_ITB"); MB=$((SZ / 1048576))
-          echo "sysupgrade.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>28MB, fail>29MB (fip-fit 兼容线)"
-          if [ "$MB" -gt 29 ]; then echo "::error::sysupgrade ${MB}MB 超过 29MB 硬上限（fip-fit 无法引导大卷），检查 .config 是否混入大包"; exit 1; fi
-          if [ "$MB" -gt 28 ]; then echo "::warning::sysupgrade ${MB}MB 已超 28MB 安全线（fip-fit 边界），建议瘦身"; fi
+          echo "sysupgrade.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>28MB, fail>29MB (风险规避线，非精确边界)"
+          if [ "$MB" -gt 29 ]; then echo "::error::sysupgrade ${MB}MB 超过 29MB 硬上限（超出体积预算），检查 .config 是否混入大包"; exit 1; fi
+          if [ "$MB" -gt 28 ]; then echo "::warning::sysupgrade ${MB}MB 已超 28MB 风险线，建议瘦身"; fi
           SZ=$(stat -c%s "$REC_ITB"); MB=$((SZ / 1048576))
-          echo "initramfs-recovery.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>24MB, fail>30MB (RAM 装载预算，实证 22.6MB 可用 / 48MB 挂死)"
-          if [ "$MB" -gt 30 ]; then echo "::error::recovery ${MB}MB 超过 30MB 硬上限（RAM 装载截断风险）；检查是否误开大包烤入"; exit 1; fi
-          if [ "$MB" -gt 24 ]; then echo "::warning::recovery ${MB}MB 已超 24MB 警戒线（>22.6MiB 实证值向上逼近截断区）"; fi
+          echo "initramfs-recovery.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>24MB, fail>30MB (RAM 装载预算，22.6MB 实证可用 / 48MB 越界)"
+          if [ "$MB" -gt 30 ]; then echo "::error::recovery ${MB}MB 超过 30MB 硬上限（RAM 装载越界风险）；检查是否误开大包烤入"; exit 1; fi
+          if [ "$MB" -gt 24 ]; then echo "::warning::recovery ${MB}MB 已超 24MB 警戒线（逼近 22.6MiB 实证值之外的越界区）"; fi
 
       - name: Upload Flash-NAND kit artifact
         uses: actions/upload-artifact@v4
