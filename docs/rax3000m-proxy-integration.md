@@ -258,6 +258,15 @@ k2p-diag1–2 / k2p-stop / k2p-restore）。
   `crypto_safexcel`（下划线前缀），管道接 `head` 还会吞掉 grep 的非零退出导致
   `|| echo` 兜底不触发（kmod-diag.sh 第 9 段实测踩坑）。
 
+**12-10 冷启动验证（run#21 断电重启，overlay 运行时装机态完整保留）**：
+uptime 2min 全服务自启——sing-box/chinadns-ng（enabled=1 rc.d 自启）、passwall 表
+**109 规则 + 4 条标准 hook 链全在（nft 链缺失 bug 冷启动不复现，init 从零建链正确）**、
+chrony 同步、rc.local dnsmasq 护栏执行、crontab 在位；透明代理实测 direct
+google204 = 204（3.4s，双层拓扑 + 冷连接首包）出口 = 节点 IP。dmesg 唯一异常
+an8855-switch probe -110（良性启动噪音：实际交换芯片 MT7531 全口在位 + 2.5G
+CPU 口 up，br-lan 流量正常；an8855 驱动探测本机不存在的芯片——TTL 日志落盘
+已移出待办，将来接串口时如方便再顺手观察）。**「断电冷启动确认」待办就此闭环。**
+
 **重刷后恢复路径（2026-12-10 更新：app 烤入反转后为全页面）**
 
 > 12-09 晚定案时 app 仍走运行时，当时的结论是「唯一必须 SSH 的一步」= 装 app+i18n
