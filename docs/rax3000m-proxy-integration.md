@@ -12,6 +12,10 @@
 > （app 26.12.1-r1 + i18n + sing-box 1.14.8 + geo 官方源；装机新踩两坑 + nft 链缺失
 > 修复见 §七 12-09 晚记录）；透明代理经「上游纯净对照」在 OUTPUT 与 PREROUTING
 > 双路径实锤（验证前提见 §四 附注）。
+>
+> **2026-12-10 状态**：供给形态反转——app + i18n 烤入固件（passwall_luci 钉版
+> feed，见 §二），动机与实测依据 = LuCI 软件页对第三方签名 apk 拒装；重刷恢复
+> 路径随之全页面化（见 §七「重刷后恢复路径」）；连带 ip-tiny→ip-full 反转。
 
 ## 一、构建层与运行层解耦
 
@@ -34,19 +38,21 @@ PassWall 供给演进（实录见 §七）：
 |---|---|---|
 | 烤入·底座 | dnsmasq-full（nftset）、kmod-nft-tproxy/-socket/-nat/-tun、kmod-tcp-bbr、kmod-nft-offload | 官方 feed |
 | 烤入·缺口小件 | chinadns-ng / dns2socks / tcping（合计 ~286KB） | `passwall_packages` 钉版 feed `1ad2270`（**官方 feed 无**；三件恰好 = `luci-app-passwall` 26.12.1 `LUCI_DEPENDS` 里官方源装不到的部分） |
-| 运行时·geo 数据（可选） | v2ray-geoip / v2ray-geosite（官方 feed 的 `net/v2ray-geodata` 提供） | 不烤入：`app.sh` 只对 `protocol=_shunt` 分流节点检查 geo；普通 VLESS 的 chnroute 走文本 IP 表；geo 自动更新默认关闭，烤入的快照会**静默过时**。需要时 `apk add v2ray-geoip v2ray-geosite`（2026-12-09 官方源直装实机验证） |
-| 烤入·预置（⚠️ 本路线未生效） | `files/etc/uci-defaults/zz-rax3000m-passwall`：geo 更新源 jsdelivr 换源 + 每日 4:00 cron。**首启时 app 未装 → 脚本自身 guard 退出**，参数不会写入；规则更新需按 §七 第 8 步手动补 | 仓库 `files/` |
-| 运行时·app | luci-app-passwall + luci-i18n-passwall-zh-cn（官方组织 `Openwrt-Passwall` GH release 直发 `25.12+_*.apk`） | 运行时 `apk add --allow-untrusted` |
-| 运行时·核心 | sing-box 裸二进制（sagernet 官方 release arm64-musl；App Update 页可在线拉/升，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀） | 运行时落 `/usr/bin/sing-box` |
+| **烤入·app + i18n（2026-12-10 反转）** | luci-app-passwall + luci-i18n-passwall-zh-cn | `passwall_luci` 钉版 feed `7b42a315`（= tag `26.12.1-1`，与 12-09 实机运行时装机同版）。动机：LuCI 软件页对第三方签名 apk 实测拒装（`UNTRUSTED signature`，`package-manager.js` 无 `--allow-untrusted` 开关），app 是重刷恢复路径唯一无法页面化的步骤；INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包拖 kmod-inet-diag 死路）；连带 ip-tiny→ip-full 反转（`LUCI_DEPENDS` 含 `+ip-full`） |
+| 运行时·geo 数据（可选） | v2ray-geoip / v2ray-geosite（官方 feed 的 `net/v2ray-geodata` 提供） | 不烤入：`app.sh` 只对 `protocol=_shunt` 分流节点检查 geo；普通 VLESS 的 chnroute 走文本 IP 表；geo 自动更新默认关闭，烤入的快照会**静默过时**。重刷后 **LuCI 软件页直接装**（官方签名，页面可装性实测）或 `apk add v2ray-geoip v2ray-geosite`（2026-12-09 官方源直装实机验证） |
+| 烤入·预置 | `files/etc/uci-defaults/zz-rax3000m-passwall`：geo 更新源 jsdelivr 换源 + 每日 4:00 cron。**2026-12-10 起 app 烤入 → 首启时 passwall 配置已由 app 的 uci-defaults 生成 → 脚本 guard 通过自动生效**（首启即预置，无需手动补 §七 第 8 步）；rc.local 幂等护栏继续兜底 | 仓库 `files/` |
+| 运行时·核心 | sing-box 裸二进制（sagernet 官方 release arm64-musl；**重刷后走 App Update 页在线拉/升**，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀） | 运行时落 `/usr/bin/sing-box` |
 | 烤入·其余 | chrony（TLS 时间前提，境内四源）、ca-bundle（严格证书校验）、BBR+fq_codel sysctl | 官方 feed / `files/` |
 
 **二次审计砍掉的两项（2026-12-08 晚，源码级依据）**：
 
 - `ipt2socks`（apk 26KB）：**不在 `LUCI_DEPENDS`**。它只被 app 的 Kconfig 选项
   `PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy` 在**编译时装进镜像**时
-  `select`，运行时 .apk 清单不含；本路线透明代理由 sing-box 自身
-  REDIRECT/TPROXY 承担，只有「Socks」节点类型才需要它（真要用时从 run#13
-  artifact 装 .apk）。
+  `select`，运行时 .apk 清单不含。
+  **2026-12-10 起随烤入路线自动入镜像**：`Nftables_TP` 在 fw4 下 default y，
+  select ipt2socks + nftables + kmod-nft-socket/tproxy/nat（底座已烤 kmod，无增量；
+  ipt2socks 仅依赖 libpthread，不拖 iptables 全家桶）。透明代理仍由 sing-box 的
+  REDIRECT/TPROXY 承担，ipt2socks 只是组件 select 的搭售，不额外消耗路径。
 - `v2ray-geoip` / `v2ray-geosite`（镜像 ~5.2MB：apk 4.53+0.68MB）：
   `app.sh` 只在 `protocol=_shunt` 分流节点分支检查 `geoip.dat`/`geosite.dat`；
   普通 VLESS 节点的 chnroute 分流来自文本 IP 表（`ispip.clang.cn` /
@@ -59,8 +65,12 @@ PassWall 供给演进（实录见 §七）：
 
 按此收敛后镜像预算：run#19 基础镜像 12.50MiB + 三件小件（**实测 xz 增量 0.404MiB**：
 chinadns-ng 511283→399564 / dns2socks 24705→17830 / tcping 65747→5724）≈
-**12.90MiB**，距 fip-fit 28MB 安全线仍有 15MB 余量；相比原方案（+5.2MB geo）省下
-约 40% 体积，且构建阶段少两个 v2fly release 下载。
+**12.90MiB**；2026-12-10 烤入反转再叠加：app+i18n（apk 876,027+17,682B，xz 后
+估 ~0.35MiB）+ ip-full 顶替 ip-tiny（~+258KiB 跟随链 libbpf1+libelf1）+
+ipt2socks（~26KB）+ USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 +
+block-mount，~1MB 量级）≈ **14.5MiB** 量级，距 fip-fit 28MB 安全线仍有 ~13MB 余量
+（build.yml 体积门禁 warn>28 / fail>29 站岗）；geo（~5.2MB）与核心（83MB 未
+strip 二进制落 /usr/bin，占 overlay 不占镜像）维持运行时。
 
 ## 三、PassWall 节点参数约定（脱敏，2026-12-08 实机复核）
 
@@ -226,27 +236,49 @@ PREROUTING 双路径同时验证。google generate_204 = 204 / 1.0s（单层）�
  diag 诊断脚本存档：`%TEMP%\opencode\run21-verify\pw-install\`（diag29–34 /
 k2p-diag1–2 / k2p-stop / k2p-restore）。
 
-**重刷后恢复路径（2026-12-09 定案，UI 能力实测）**
+**12-10 补充：run#21 底座 kmod 核验全过（在位 + 功能双重检查）**
 
-LuCI 软件页 = `luci-app-package-manager`（25.12 起 `software.js` 移入此包），
-「上传包」背后执行裸 `apk install`（`/tmp/upload.apk`），**无 `--allow-untrusted`
-开关**；对第三方签名 apk 实测报 `UNTRUSTED signature`（i18n apk 实装验证）。
-故恢复路径分两段：
+| kmod | 模块 | 功能实证 |
+|---|---|---|
+| kmod-tcp-bbr | `tcp_bbr` Live，**59 个活跃 socket** | `tcp_congestion_control = bbr` |
+| kmod-nft-tproxy | `nft_tproxy` LOADED | passwall 表 tproxy 规则 ×2 被内核接受；sing-box UDP inbound `:::1041` 监听 |
+| kmod-nft-socket | `nft_socket` LOADED | PSW_DIVERT `socket transparent` 表达式被接受 |
+| kmod-nft-nat/-redir | `nft_nat`/`nft_redir`/`nft_chain_nat` LOADED（redir 引用 13） | redirect 规则 ×4 在位（见下方 counter 增长） |
+| kmod-tun | `tun` LOADED | `/dev/net/tun` 在位 + tuntap 创建/删除实测通过 |
+| kmod-nft-offload | `nft_flow_offload`/`nf_flow_table(inet)` | fw4 flowtable `flags offload`（6 口）+ `flow_offloading_hw=1` + conntrack **OFFLOAD 条目**（MT7981 PPE 硬件卸载实际发生） |
+| kmod-usb3/xhci 系 | LOADED | USB 插盘 SuperSpeed 5Gbps 枚举（见 §四 kmod 供给铁律注，package-selection §四） |
+| kmod-crypto-hw-safexcel | `crypto_safexcel` Live | EIP97 引擎 probe 成功，/proc/crypto 注册 94 项硬件算法 |
+| kmod-cfg80211/mac80211/mt7915e | LOADED | 双频 radio ×2 up（phy0-ap0/phy1-ap0） |
 
-- **必须 SSH 的唯一一步**：上传 app + i18n 两件 apk →
-  `apk del ip-tiny`（world 冲突；此步也可在软件页 Remove ip-tiny 完成）→
-  `apk add --allow-untrusted /tmp/luci-app-passwall*.apk /tmp/luci-i18n*.apk`。
-- **其余全页面可完成**：
-  1. geo：软件页搜 `v2ray-geoip` / `v2ray-geosite`（官方源、官方签名）；
-  2. sing-box：app 装好后「App Update」页在线拉取（run#19 实测全链路通过）；
-  3. 订阅/节点：PassWall 页导入（base64），字段对齐 §三；
-  4. 规则更新周期：PassWall 规则页设置（重刷后 uci-defaults 首启自动预置）；
-  5. 若遇「规则插入 No such file or directory」（nft 链缺失，一次性中间态）：
-     `passwall stop` → `nft flush table inet passwall` → `start` 即自愈
-     （diag28 实证 109 规则自动到位）。
-- 顺序依赖：geo 不依赖 app；sing-box 的 App Update 页依赖 app 先装。
-- 进阶（未实测）：将 PassWall 官方签名公钥放入 `/etc/apk/keys/` 可解除 UI 上传
-  签名拒绝，但放 key 本身仍需一次 SSH，只省命令不省通道。
+- fq_codel：`sch_fq_codel` 内核内置（非模块），`default_qdisc = fq_codel` 生效。
+- **透明代理持续使用证据**：PSW_NAT counter 自 diag31（12-09）至 12-10 复查：
+  psw_gfw 148→**1108**、psw_black 30→155、default 33→128——真实浏览流量
+  持续走透明代理，非仅测试窗口可用。
+- ⚠️ 验证脚本注意：`lsmod | grep -E "^safexcel"` 会漏报——模块名是
+  `crypto_safexcel`（下划线前缀），管道接 `head` 还会吞掉 grep 的非零退出导致
+  `|| echo` 兜底不触发（kmod-diag.sh 第 9 段实测踩坑）。
+
+**重刷后恢复路径（2026-12-10 更新：app 烤入反转后为全页面）**
+
+> 12-09 晚定案时 app 仍走运行时，当时的结论是「唯一必须 SSH 的一步」= 装 app+i18n
+> （第三方签名 apk，LuCI 软件页实测拒装：裸 `apk install` 报 `UNTRUSTED signature`，
+> `package-manager.js` 无 `--allow-untrusted` 开关；25.12 软件页 =
+> `luci-app-package-manager`）。**2026-12-10 据此反转供给形态：app + i18n 烤入固件**
+> （passwall_luci 钉版 feed，见 §二），该 SSH 步骤随之消失。以下为现役全页面路径：
+
+1. geo 数据：LuCI 软件页搜 `v2ray-geoip` / `v2ray-geosite` 安装（官方源、官方签名）；
+2. sing-box：PassWall「App Update」页在线拉取（run#19 实测全链路通过）；
+3. 订阅/节点：PassWall 页导入（base64 原生支持），字段对齐 §三；
+4. 规则自动更新：重刷后首启由 `zz-rax3000m-passwall` 自动预置（app 已烤入，guard
+   通过），无需手动补；
+5. 若遇「规则插入 No such file or directory」（nft 链缺失，一次性中间态）：
+   `passwall stop` → `nft flush table inet passwall` → `start` 即自愈
+   （diag28 实证 109 规则自动到位）。
+- 顺序依赖：geo 不依赖 app；sing-box 的 App Update 页依赖 app 先装（烤入态已满足）。
+- 历史参考（app 仍运行时的旧路线，仅对 run#21 及以前的镜像有效）：上传两件 apk →
+  `apk del ip-tiny` → `apk add --allow-untrusted /tmp/*.apk`；进阶思路 = 放
+  PassWall 签名公钥进 `/etc/apk/keys/` 解除 UI 拒装，但放 key 也要 SSH，只省命令
+  不省通道。
 
 ## 八、合规
 

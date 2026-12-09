@@ -65,17 +65,23 @@ uboot 菜单直刷 sysupgrade = 无 rootfs_data overlay（无配置无网络，2
 ## 瘦镜像说明
 
 sysupgrade 只含官方默认包集 + LuCI + ddns/upnp（预算 ≈20MB，≤28MB 为体积级联观测下的风险规避纪律，非精确技术边界）。
-**PassWall 供给分层（2026-12-08 晚二次审计定案）**：镜像只烤官方源没有、且
-luci-app-passwall 的 `LUCI_DEPENDS` 离不开的三件（chinadns-ng / dns2socks /
-tcping，`passwall_packages` 钉版 feed `1ad2270` 供料，~286KB）——运行时装机不再
-需要历史 `passwall-apk` artifact 兜底；ipt2socks（仅 Socks 节点需要）、geo 数据
-（`apk add v2ray-geoip v2ray-geosite` 一条命令，官方源直装已实机验证）、app
-（GH release .apk，官方组织 Openwrt-Passwall 直发）与核心（sagernet 官方二进制 /
-App Update 页在线拉取）全部走运行时。dnsmasq-full 与 kmod-nft-tproxy/kmod-tun
-仍烤入底座（省去 dnsmasq 包替换与内核依赖调试）。完整配方与四坑实录见仓库
-`docs/rax3000m-proxy-integration.md` §七（2026-12-09 七项实机复核全通过，含无 geo/
-ipt2socks 冷启动、geo 官方源直装、规则更新链路、App Update 下载链路）；历史 `=m`
-清单与 feed 钉版记录见 git 历史（119c9a8）。
+**PassWall 供给分层（2026-12-10 定案，反转自 12-08「只烤三件」）**：烤入
+chinadns-ng / dns2socks / tcping（`passwall_packages` 钉版 `1ad2270`，~286KB）+
+**luci-app-passwall / luci-i18n-passwall-zh-cn**（`passwall_luci` 钉版
+`26.12.1-1` = `7b42a315`，与 12-09 实机运行时装机同版）。烤入 app 的动机 =
+页面可装性实测：LuCI 软件页对第三方签名 apk 拒装（`UNTRUSTED signature`，
+`package-manager.js` 无 `--allow-untrusted` 开关），app 是重刷恢复路径上唯一
+无法页面化的步骤。INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y
+会 select 官方核心包拖 kmod-inet-diag 死路）；连带 ip-tiny→ip-full 反转（app
+`LUCI_DEPENDS` 含 `+ip-full`）。**重刷后页面恢复路径**：geo 数据走 LuCI 软件页
+（官方源官方签名，`v2ray-geoip`/`v2ray-geosite` 直接装）→ sing-box 走
+PassWall「App Update」页在线拉取（run#19 实机全链路验证）→ 订阅/节点 PassWall
+页导入。dnsmasq-full 与 kmod-nft-tproxy/-socket/-nat/kmod-tun 仍烤入底座；
+USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 + block-mount）
+2026-12-10 起烤入（kmod 运行时渠道不可得：官方 feed 无 kmod 供体且 ABI 失配）。
+完整配方与装机坑实录见仓库 `docs/rax3000m-proxy-integration.md` §七（2026-12-09
+七项实机复核全通过；12-09 晚透明代理经上游纯净对照实锤）；历史 `=m` 清单与
+feed 钉版记录见 git 历史（119c9a8）。
 
 ## 溯源
 

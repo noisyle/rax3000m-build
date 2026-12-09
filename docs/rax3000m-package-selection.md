@@ -34,12 +34,19 @@ CONFIG_PACKAGE_apk-mbedtls=y
 > 26.12.1 + sing-box 1.14.8，金标准验收通过）；run#20 起只烤 app 清单缺口三件
 > （chinadns-ng/dns2socks/tcping，passwall_packages 钉版 feed 供料），ipt2socks /
 > geo / app / 核心全部运行时渠道（2026-12-08 二次审计，源码依据见该文 §二注）。
+> **2026-12-10 反转**：app + i18n 一并烤入（passwall_luci 钉版 tag 26.12.1-1）——
+> LuCI 软件页对第三方签名 apk 实测拒装（UNTRUSTED signature，package-manager.js
+> 无 `--allow-untrusted` 开关），app 是重刷恢复路径上唯一无法页面化的步骤；
+> 连带 ip-tiny→ip-full 反转（app `LUCI_DEPENDS` 含 `+ip-full`，world 冲突）；
+> INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y 会 select 官方核心
+> 包拖 kmod-inet-diag 死路）。geo/核心仍运行时（软件页 / App Update 页可装）。
 
 | 包 | 作用 | 备注 |
 |---|---|---|
-| `luci-app-passwall` | 代理主程序 / LuCI | 来自 `passwall` feed；旧 `xiaorouji` 主源已删除 |
-| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；`luci-app-passwall` 仅第三方主源提供 |
-| `v2ray-geoip` / `v2ray-geosite` | 分流数据（仅 `_shunt` 分流节点需要） | PassWall 的 LUCI_DEPENDS 不含；官方 feed 的 `net/v2ray-geodata` 提供两包，运行动时 `apk add v2ray-geoip v2ray-geosite` 即可（run#20+ 不烤入，理由见下） |
+| `luci-app-passwall` | 代理主程序 / LuCI | 2026-12-10 起烤入（passwall_luci 钉版 feed）；旧 `xiaorouji` 主源已删除，现役供体 = `Openwrt-Passwall/openwrt-passwall` |
+| `luci-i18n-passwall-zh-cn` | app 中文界面 | 随 app 烤入（同第三方签名，页面同样拒装） |
+| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；不烤（官方包 kmod-inet-diag 死路），核心走 App Update 页 |
+| `v2ray-geoip` / `v2ray-geosite` | 分流数据（仅 `_shunt` 分流节点需要） | PassWall 的 LUCI_DEPENDS 不含；官方 feed 的 `net/v2ray-geodata` 提供两包，重刷后 LuCI 软件页直接可装（官方签名页面可装性 12-09/12-10 实测），不烤入（静态快照会过时） |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
 | `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |
 | `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端；上游境内四源（uci-defaults #8，「服务→Chrony」页管理）；实测占用（12-09 run#21 设备）：安装 255 KiB，chronyd RSS ≈1 MiB（此前估算值已实测关闭） |
@@ -60,6 +67,16 @@ geo 自动更新默认关闭（`0_default_config` 里 `geoip_update=0`/`geosite_
 ## 四、网络与系统能力
 
 > 本节为 2026-11-29 全功能版（c091498）的选包清单，作能力参考；现役清单以仓库根 `.config` 为准。
+
+**kmod 供给铁律（2026-12-10 实机定案）**：内核模块**只能构建侧烤入，运行时渠道不可得**——
+官方 25.12.6 release feed 不发布 kmod 供体（targets feed 仅 ~91 个设备级包、无 kmod 文件；
+base 索引 10130 包中 0 个仓库 kmod），且官方内核 ABI（`kernel-6.12.112~f0a7348f`）与
+自建内核 ABI（`~0b9832e8`）不同（.config 差异进入 ABI 哈希，与 §六 kmod-inet-diag
+现象同源）——即便官方源有对应 kmod 也会因 ABI 失配拒装。实机触发案例：USB 插盘测试
+（thinkplus 32GB @USB3.0 SuperSpeed 枚举正常）但镜像缺 `kmod-usb-storage`/`-uas`，
+`apk add` 报 no such package；因此 run#22 起烤入 USB 存储组：
+`kmod-usb-storage` + `kmod-usb-storage-uas` + 常见盘格式 `kmod-fs-ext4/vfat/exfat/ntfs3`
++ `block-mount`（挂载助手），合计 ~1MB 量级。
 
 按现网用途保留：DDNS（现网仅 3322.org 在用；no-ip.com 条目 2026-11-29 拍板弃用，
 `ddns-scripts-services` 含双 provider 仅作备选）、WoL/etherwake、ksmbd-server（现网同款；不引入 samba4 全家桶）、
@@ -109,8 +126,12 @@ attendedsysupgrade、commands、advanced-reboot、wireguard / tailscale / frpc�
 
 `85a5db6` 合并 `k2p-a2-minimal` 时**刻意未带入**以下 K2P 专属精简：
 
-- `bash` / `wget-ssl` / `ip-full` → `ip-tiny` / `kmod-crypto-hw-eip93` not set：
+- `bash` / `wget-ssl` / `kmod-crypto-hw-eip93` not set：
   这些是 16MB NOR 的空间账；RAX3000M 是 NAND，不适用。
+- ⚠️ `ip-full`→`ip-tiny` 精简已于 2026-12-10 **反转为 ip-full**：luci-app-passwall
+  烤入路线下两者 world 冲突（app `LUCI_DEPENDS` 含 `+ip-full`；12-09 运行时装机
+  实证 `apk del ip-tiny` 才能装 app）。K2P 式精简在本机 NAND 上本无必要，为页面
+  可装性让路。
 - NTP 国内上游：✅ 2026-12-08 已落地——chrony 境内四源（ntp.aliyun.com ×3 +
   time1.cloud.tencent.com，沿 K2P `99-k2p-custom` #5 同款选源，uci-defaults #8 固化，
   run#19 实机已热切）。LuCI 归属「服务→Chrony」；「系统→时间同步」页属已停用的

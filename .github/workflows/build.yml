@@ -20,13 +20,17 @@ name: Build RAX3000M NAND (Flash-NAND kit)
 #     「读大卷挂死」旧归因缺串口证据且与 12-05 halt 在 BL2 阶段矛盾，见 incident §三）；
 #   - PassWall 供给演进：run#12/#13 全家 =m（编不装）→ 9533320 全撤（纯基础
 #     镜像）→ 2026-12-08 晚 run#19 运行时装回成功后重新供料 → 同日二次审计按
-#     「只烤运行时装 app 必需且官方源没有的包」收敛定案：烤入 chinadns-ng /
-#     dns2socks / tcping 三件（= luci-app-passwall 的 LUCI_DEPENDS 缺口，~286KB，
-#     passwall_packages 钉版 1ad2270 供料）。不烤：ipt2socks（不在 LUCI_DEPENDS，
-#     仅 Socks 节点类型需要）、geo 数据（app.sh 只对 _shunt 分流节点检查 geo，
-#     普通 VLESS 走文本 IP 表；geo 自动更新默认关闭故烤入的快照会静默过时，
-#     白占 ~5.2MB 并给 CI 增加 v2fly GitHub release 下载依赖）。app + 核心仍运行时（GH release .apk +
-#     sagernet 二进制/App Update）。实录与四坑见 docs/rax3000m-proxy-integration.md §七。
+#     「只烤运行时装 app 必需且官方源没有的包」收敛定案 → 2026-12-10 反转：
+#     烤入 luci-app-passwall + i18n（passwall_luci 钉版 feed 供料）。动机 = 页面
+#     可装性实测：LuCI 软件页对第三方签名 apk 拒装（UNTRUSTED signature，
+#     package-manager.js 无 --allow-untrusted 开关），app 是重刷恢复路径上唯一
+#     无法页面化的步骤；烤入后重刷即得完整 LuCI 页面恢复路径（geo 软件页 /
+#     sing-box App Update 页 / 订阅节点 PassWall 页）。连带 ip-tiny→ip-full 反转
+#     （app LUCI_DEPENDS 含 +ip-full，两者 world 冲突）；INCLUDE_ 组件全钉 off
+#     （aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包拖 kmod-inet-diag
+#     死路）。不烤：geo 数据（官方源软件页可装 + 静态快照会过时）、核心（官方包
+#     kmod-inet-diag 死路，App Update 页在线拉取）。实录见
+#     docs/rax3000m-proxy-integration.md §七。
 #
 # Flash-NAND kit 产物形态（对号入座 mzwrt Flash-NAND 刷机四步）：
 #   ① preloader（bl2.html）→ kit 的 nand-ddr4-preloader.bin（本机 DDR4）
@@ -103,24 +107,31 @@ jobs:
       - name: Clone OpenWrt source
         run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
 
-      # 官方 feed 先装全（install -a），passwall_packages 只按需装 .config 引用的
-      # 三件（2026-12-08 晚二次审计定案）——不 install -a 第三方 feed：省掉上百个
-      # 无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata 的 geo 包若被
-      # feed 同名覆盖会改变版本来源）、缩短 feeds 阶段。
-      # 供料范围 = luci-app-passwall 26.12.1 的 LUCI_DEPENDS 中官方 feed 缺的三件：
-      #   chinadns-ng / dns2socks / tcping（官方 feed 无，run#19 实机 apk 依赖解析
-      #   实证）。geo 数据不烤（需要时 apk add v2ray-geoip v2ray-geosite），ipt2socks
-      # 不烤（不在 LUCI_DEPENDS）；理由见文件头注与 docs/rax3000m-proxy-integration.md。
-      # commit 与 run#12/#13 成功构建一致（1ad2270）；钉版原因与 ^sha 语法铁律
-      # （`;` 后接的是分支名）见 docs/build-troubleshooting.md。
-      - name: Setup feeds (official + passwall_packages scoped)
+      # 官方 feed 先装全（install -a），passwall 两个 feed 只按需装 .config 引用的
+      # 包（2026-12-10 定案：缺口三件 + app + i18n 烤入）——不 install -a 第三方
+      # feed：省掉上百个无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata
+      # 的 geo 包若被 feed 同名覆盖会改变版本来源；passwall_packages 也有 xray-core
+      # 同名包，官方在前不覆盖，见 docs/rax3000m-package-selection.md §七）、缩短
+      # feeds 阶段。
+      # 供料范围：
+      #   passwall_packages（1ad2270）→ chinadns-ng / dns2socks / tcping（官方 feed
+      #   无，run#19 实机 apk 依赖解析实证）；
+      #   passwall_luci（7b42a315 = tag 26.12.1-1，与 12-09 实机运行时装机同版）
+      #   → luci-app-passwall / luci-i18n-passwall-zh-cn（2026-12-10 烤入反转，
+      #   理由见文件头注）。
+      # geo 数据不烤（重刷后 LuCI 软件页官方源直装，页面可装性已实测）；理由见
+      # 文件头注与 docs/rax3000m-proxy-integration.md。
+      # commit 钉版原因与 ^sha 语法铁律（`;` 后接的是分支名）见
+      # docs/build-troubleshooting.md。
+      - name: Setup feeds (official + passwall_packages + passwall_luci scoped)
         working-directory: openwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
-          ./scripts/feeds update passwall_packages
-          ./scripts/feeds install chinadns-ng dns2socks tcping
+          echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
+          ./scripts/feeds update passwall_packages passwall_luci
+          ./scripts/feeds install chinadns-ng dns2socks tcping luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Apply config (repo root .config)
         run: cp .config openwrt/.config
@@ -227,11 +238,15 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
             || { echo '::error::kmod-tcp-bbr 丢失：BBR 必须用 kmod 包启用（裸内核符号会被 defconfig 丢弃），检查包名拼写'; exit 1; }
           echo 'OK: kmod-tcp-bbr（BBR 内核模块）'
-          grep -q '^CONFIG_PACKAGE_ip-tiny=y' .config \
-            || { echo '::error::ip-tiny 丢失：CLI 精简段（ip-full→ip-tiny，K2P run#8 经验）未生效'; exit 1; }
+          # 2026-12-10 反转：ip-full 烤入（luci-app-passwall LUCI_DEPENDS 含
+          #   +ip-full，与 ip-tiny world 冲突；12-09 运行时装机实证 apk del ip-tiny
+          #   才能装 app）。ip-tiny 仍在 apk 构建清单（DEFAULT 注入降级 =m 机制），
+          #   但不得进镜像（=y）。
           grep -q '^CONFIG_PACKAGE_ip-full=y' .config \
-            && { echo '::error::ip-full 被回填 =y：与 ip-tiny 冲突（检查 DEFAULT 注入与 not set 写法）'; exit 1; } || true
-          echo 'OK: ip-tiny（ip-full→ip-tiny 精简生效）'
+            || { echo '::error::ip-full 丢失：luci-app-passwall 烤入路线必需（LUCI_DEPENDS +ip-full，与 ip-tiny world 冲突）'; exit 1; }
+          grep -q '^CONFIG_PACKAGE_ip-tiny=y' .config \
+            && { echo '::error::ip-tiny 被烤入 =y：与 ip-full 共享虚拟包 ip，world 冲突（2026-12-10 已反转，检查 .config CLI 精简段）'; exit 1; } || true
+          echo 'OK: ip-full（app 烤入路线，ip-tiny 已让路）'
           grep -q '^CONFIG_PACKAGE_ddns-scripts=y' .config \
             || { echo '::error::ddns-scripts 丢失：主路由身份烤入项（DDNS 远程生命线，重刷丢失=失联窗口）'; exit 1; }
           echo 'OK: ddns-scripts 已选（主路由烤入）'
@@ -244,33 +259,58 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-nft-offload=y' .config \
             || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
           echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
-          # 2026-12-08 晚二次审计定案：只烤 luci-app-passwall 的 LUCI_DEPENDS 缺口三件。
-          #   官方 feed 无这三件（run#19 实机 apk 依赖解析实证）；geo 官方 feed 有
-          #   （net/v2ray-geodata）但本镜像不烤（2026-12-09 实机移走 geo 验证不影响
-          #   PassWall 启动）；ipt2socks 不在 LUCI_DEPENDS 也不烤。
-          #   ⚠️ 镜像内 apk search 精确匹配（^name$）不可信（curl 误报 MISSING 实证），
-          #   判官方源有无以 apk 依赖解析 / 模糊搜索为准（proxy-integration §七）。
+          # 2026-12-08 晚二次审计定案三件缺口烤入；2026-12-10 反转：app + i18n
+          #   一并烤入（passwall_luci 钉版 7b42a315 = tag 26.12.1-1）——页面可装性
+          #   实测 app 是第三方签名 apk，LuCI 软件页拒装（UNTRUSTED signature），
+          #   是重刷恢复路径唯一无法页面化的步骤。
+          #   官方 feed 无 chinadns-ng/dns2socks/tcping（run#19 实机 apk 依赖解析
+          #   实证）；geo 官方 feed 有（net/v2ray-geodata）但不烤（重刷后 LuCI 软件
+          #   页官方源直装已实测；烤入快照会静默过时）。
           grep -q '^CONFIG_PACKAGE_chinadns-ng=y' .config \
-            || { echo '::error::chinadns-ng 丢失：官方 feed 无此包，不烤入则运行时装 PassWall 永远缺 DNS 分流件（只能靠历史 artifact 兜底）'; exit 1; }
+            || { echo '::error::chinadns-ng 丢失：官方 feed 无此包，不烤入则 PassWall DNS 分流缺件'; exit 1; }
           echo 'OK: chinadns-ng（DNS 分流小件烤入）'
           grep -q '^CONFIG_PACKAGE_dns2socks=y' .config \
-            || { echo '::error::dns2socks 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖（缺了 apk add 解析失败）'; exit 1; }
+            || { echo '::error::dns2socks 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖'; exit 1; }
           echo 'OK: dns2socks（烤入）'
           grep -q '^CONFIG_PACKAGE_tcping=y' .config \
             || { echo '::error::tcping 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖'; exit 1; }
           echo 'OK: tcping（烤入）'
-          # 负向门禁：非必需 / 运行时渠道的包不得被烤入
-          grep -qE '^CONFIG_PACKAGE_ipt2socks=(y|m)$' .config \
-            && { echo '::error::ipt2socks 被选入：不在 LUCI_DEPENDS（仅 Socks 节点类型需要），本路线透明代理由 sing-box 自身 REDIRECT/TPROXY 承担；确需 Socks 节点时再评估'; exit 1; } || true
+          # 2026-12-10 烤入反转的核心门禁：app + i18n 必须在镜像内
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall=y' .config \
+            || { echo '::error::luci-app-passwall 丢失：2026-12-10 定案烤入（第三方签名 apk 软件页拒装，是重刷恢复路径唯一无法页面化的步骤；检查 passwall_luci feed 与 .config）'; exit 1; }
+          echo 'OK: luci-app-passwall（烤入，重刷即得页面恢复路径）'
+          grep -q '^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y' .config \
+            || { echo '::error::luci-i18n-passwall-zh-cn 丢失：与 app 同签名同拒装，必须随 app 一并烤入'; exit 1; }
+          echo 'OK: luci-i18n-passwall-zh-cn（烤入）'
+          # 2026-12-10 新增：INCLUDE_ 组件必须全 off（aarch64 上 SingBox/Xray 等
+          #   default y 会 select 官方 sing-box/xray-core 包 → kmod-inet-diag 死路；
+          #   其余组件拉入不需要的核心与攻击面）。逐项断言防上游 default 漂移。
+          for sym in Geoview SmartDNS Haproxy Hysteria NaiveProxy \
+                     Shadowsocks_Rust_Client Shadowsocks_Rust_Server \
+                     ShadowsocksR_Libev_Client ShadowsocksR_Libev_Server \
+                     Shadow_TLS Simple_Obfs SingBox V2ray_Geodata \
+                     V2ray_Plugin Xray Xray_Plugin; do
+            grep -q "^# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${sym} is not set$" .config \
+              || { echo "::error::INCLUDE_${sym} 未钉 off：aarch64 default y 会 select 对应核心/组件（SingBox/Xray 还会拖 kmod-inet-diag 死路），检查 .config INCLUDE_ 段"; exit 1; }
+          done
+          echo 'OK: INCLUDE_ 组件全 off（16 项，防 default y 漂移）'
+          # 透明代理组件口径：Nftables_TP=fw4 下 default y 保留（select 轻量
+          #   ipt2socks ~26KB + kmod 系底座已有，无增量）；Iptables_TP=fw4 下
+          #   default n 无需钉，但被回填 =y 即异常（会拖 iptables 全家桶）。
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=y' .config \
+            && { echo '::error::Iptables_Transparent_Proxy 被回填 =y：fw4 系统应走 Nftables_TP，Iptables_TP 会拖 iptables 全家桶'; exit 1; } || true
+          echo 'OK: 透明代理组件 = Nftables_TP（fw4 default）'
+          # 2026-12-10 增补：USB 存储驱动烤入锚（运行时渠道不可得——官方 feed 无
+          #   kmod 供体且 ABI 失配，见 .config USB 段注释；U 盘插测实证缺驱动无 /dev/sd*）
+          grep -q '^CONFIG_PACKAGE_kmod-usb-storage=y' .config \
+            || { echo '::error::kmod-usb-storage 丢失：USB 存储驱动无法运行时装（官方 feed 无 kmod + ABI 失配），烤入是唯一路径'; exit 1; }
+          echo 'OK: kmod-usb-storage（USB 存储烤入锚）'
+          # 负向门禁：geo 数据与核心永远不烤（页面可装 / 死路）
           grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
-            && { echo '::error::geo 数据被烤入：geo 自动更新默认关闭（geoip_update=0），烤入的是会静默过时的静态快照，白占 ~5.2MB，且给 CI 增加 v2fly release 下载依赖；普通 VLESS 走文本 IP 表不检查 geo，需要时 apk add v2ray-geoip v2ray-geosite（官方源，2026-12-09 实机直装验证）'; exit 1; } || true
-          echo 'OK: ipt2socks / geo 未烤入（非必需，运行时渠道）'
-          # 负向门禁：app 与核心永远不烤（运行时渠道），选入即路线错误
-          grep -qE '^CONFIG_PACKAGE_luci-app-passwall=(y|m)$' .config \
-            && { echo '::error::luci-app-passwall 被烤入：app 保持运行时渠道（GH release 月更 + 自更新页），烤入即冻结版本'; exit 1; } || true
+            && { echo '::error::geo 数据被烤入：烤入的是会静默过时的静态快照（geo 自动更新默认关闭），白占 ~5.2MB，且给 CI 增加 v2fly release 下载依赖；重刷后 LuCI 软件页官方源直装已实测'; exit 1; } || true
           grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
-            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 sagernet 官方二进制/App Update'; exit 1; } || true
-          echo 'OK: app/核心未烤入（运行时渠道正确）'
+            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 PassWall App Update 页（重刷后页面可装，run#19 全链路实测）'; exit 1; } || true
+          echo 'OK: geo/核心未烤入（软件页 / App Update 页渠道）'
           # 2026-12-08 run#17 教训：上游 openssl/Config.in 整体包在
           #   `if PACKAGE_libopenssl`（第 1 行）… `endif`（第 310 行）内。
           #   撤出 PassWall 后基础镜像未选 libopenssl → OPENSSL_ENGINE 与
