@@ -52,7 +52,7 @@
 | M1 | 出现输出（哪怕是乱码或 `F0: xxxx` 类代码） | 接线通 ✓ |
 | M2 | preloader/DRAM 训练输出（`F0:/F1:/K0:` 之类代码行） | BL2 活 ✓（出厂件正常） |
 | M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。含义：①接线通 ✓ ②BL2 活 ✓ ③**stock BL2 `b7e19b2c` + fip-fit 的配对在裸读路径下失败**（对照 = 官方 ddr4 preloader `50aa4a8c` + 同颗 fip-fit 冷启动 ×3 通过）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 mtk_uartboot 注入（实际有效路径，§十一）|
-| M3 | `U-Boot 2022.10 ...` banner | fip-fit 活 ✓ |
+| M3 | `U-Boot 2022.07 ...` banner（fip-fit 编译日期 Feb 08 2025） | fip-fit 活 ✓ |
 | M4 | `Hit any key to stop autoboot: 3` / bootmenu 倒计时 | **按住 Enter 狂敲** → 进 CLI 或 bootmenu |
 | M5 | 倒计时错过 → autoboot 继续 → **中途永久静默**（潜在的大卷加载问题） | 仅适用于 BL2/FIP 已正常引导的场景；本次 12-05 挂死在 M2.5 更早阶段，不走此路径 |
 
@@ -164,7 +164,7 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 
 | 偏移 | 大小 | 分区 | 出厂态切片指纹（考古实测） |
 |---|---|---|---|
-| 0x000000 | 1MiB | bl2 | 切片 `b91e55d4…`（前 230,232B = OpenWrt 官方 preloader `b7e19b2c` ✓，尾部另有 ~8KB 出厂数据，IR 教训#7） |
+| 0x000000 | 1MiB | bl2 | 切片 `b91e55d4…`（前 230,232B = **出厂 stock preloader** `b7e19b2c` ✓——勿与 OpenWrt 官方件 `50aa4a8c` 混淆，两者同长不同内容；尾部另有 ~8KB 出厂数据〔实测 8,018B 非 FF〕，IR 教训#7） |
 | 0x100000 | 512KiB | u-boot-env | 出厂无明文 `baudrate=`（空/嵌入式） |
 | 0x180000 | 2MiB | **factory（WiFi eeprom + MAC）** | MAC 连续四段 `c8:75:f4:5c:e9:f1..f4` ✓ —— **全片唯一不可再生数据，任何操作不得触碰此区**（全片恢复除外，来源=备份） |
 | 0x380000 | 2MiB | fip | 切片 `a75f4bfb…` = **CMCC 出厂 fip**（≠ OpenWrt 官方 `a519e353`） |
@@ -240,7 +240,7 @@ CH341A 到货
 
 > **标准路线速记**：TTL 诊断挂点 → `mtk_uartboot` 注入（工具先起、后上电）→ **RESET 键进 bootmenu** → 菜单重刷 preloader + uboot(fip-fit) + recovery → recovery 系统内刷 sysupgrade → 冷启动 ×3 验收。弹药牌与指纹清单见 `download/tftp-root/README.md`。
 
-1. **TTL 诊断**（§四 M2.5）：preloader 码块（F0/FA/F9/V0/00-02/BP/EC/T0）后 `System halt!`，早于 U-Boot。确定性复现，LED 不亮。
+1. **TTL 诊断**（§四 M2.5）：preloader 码块（F0/FA/F9/V0/00-02/BP/EC/T0）后 `System halt!`，早于 U-Boot。诊断时段多次冷启动均复现（「确定性」限于此时段；救援期另见一次成功后复挂的间歇记录，11.1.4），LED 不亮。
 2. **mtk_uartboot 注入通道建立**（本 runbook 之前没有的武器）：
    - 工具：`emergency\mtk_recovery\mtk_uartboot.exe`（v0.1.1 Windows 版）
    - 命令：`.\mtk_uartboot.exe -s COM4 -p mt7981\mt7981-ddr4-bl2.bin --aarch64 -f <FIP文件>`
@@ -255,9 +255,9 @@ CH341A 到货
 
 ### 11.2 根因定案
 
-- **T0 halt 根因**：stock preloader 的 DDR 训练对冷态/温度敏感（12 月室温经典病），非数据层问题。证据链：注入版 bl2（同源 bacca82a8）冷态 DDR4 训练 + 512MB memtest 通过；同字节冷启动一次过一次不过
+- **T0 halt 根因**：stock preloader 的 DDR 训练对冷态/温度敏感（12 月室温经典病），非数据层问题——⚠️ 此条属 stock BL2 时代的机制假设，未定案；12-09 统一口径见 incident §三。证据链：注入版 bl2（原记 `bacca82a8`；现存 zip 副本实测 `59fec922…`，或为先后两版 release）冷态 DDR4 训练 + 512MB memtest 通过；同字节冷启动一次过一次不过
 - **mzwrt 直刷 sysupgrade 失败（无 config 无网络）的根因**：uboot 菜单直刷 sysupgrade.itb = 整包塞进静态 `fit` 卷，**无 rootfs_data overlay**，首次配置生成无处落盘（hostname `(none)`、无 br-lan、无 DHCP、无 logd）。必须走 recovery→sysupgrade 的官方两段式
-- **fip 区单元退化**（12-05 疑似）降级为次嫌：全新擦写后曾冷启动成功，说明字节层可修复；真正卡死主机的是 DDR 训练
+- **fip 区单元退化**（12-05 疑似）降级为次嫌：全新擦写后曾冷启动成功，说明字节层可修复。救援期间反复卡住会话的是 T0 halt（DDR 训练敏感，上款）；12-05 变砖的直接挂点则是 M2.5 的 FIP 加载阶段（incident §三 L1）——两类 halt 同属 stock BL2 变量的表现，具体机制候选（配对语义 / bl2 尾部数据缺失 / DDR 冷态敏感）未分离定案
 
 ### 11.3 踩坑实录（下次救援直接绕开）
 

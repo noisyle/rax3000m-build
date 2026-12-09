@@ -51,9 +51,9 @@ NAND 三层现状（回读哈希实证）：
 
 12-05 同时更换了 BL2 与 FIP。12-07 TTL 串口给出唯一直接观测：preloader 码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——挂在 BL2 加载 FIP 阶段，**早于 U-Boot**（runbook §四 M2.5）。因此 U-Boot 层的读卷代码根本还没运行。
 
-对照实证锁定变量为 BL2：12-07 救援后恢复为**官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit `2821db8d`**，冷启动 ×3 通过。同一颗 fip-fit 在两种 BL2 下一个 halt、一个正常，排除 fip-fit 本身为挂死元凶；stock 出厂 BL2 `b7e19b2c` 与 fip-fit 的组合（以及 stock preloader 冷态 DDR 训练温度敏感）是直接故障点。
+对照实证锁定变量为 BL2：12-07 救援后恢复为**官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit `2821db8d`**，冷启动 ×3 通过。同一颗 fip-fit 在两种 BL2 状态下一个 halt、一个正常（stock 侧在救援期另见一次成功后复挂的间歇记录，runbook §11.1.4），排除 fip-fit 本身为挂死元凶；stock 出厂 BL2 `b7e19b2c`（含其切片写入方式，见下段）与 fip-fit 的组合是直接故障区间——具体机制候选：①配对语义不兼容；②bl2 出厂尾部数据被整分区擦除清除（见下段）；③stock preloader DDR 训练冷态敏感（runbook §11.2，仅解释更早的 T0 间歇挂）。三者未分离定案。
 
-「官方 uboot 的 mtd erase/write 写 bl-mt798x 引导件」也在此列：字节哈希精确命中 ≠ 物理布局语义一致；本次 bl2 只写了 230,232B 切片、分区尾部约 8KB 非 FF 数据未覆盖（教训 §七.7）。
+「官方 uboot 的 mtd erase/write 写 bl-mt798x 引导件」也在此列：字节哈希精确命中 ≠ 物理布局语义一致。本次 bl2 写入宏 = `mtd erase bl2 && mtd write bl2`（官方 FIP 内 env 宏实证，2026-12-09 复核）——**整分区擦除**把出厂 bl2 尾部 8,018B 非 FF 数据一并清除，故 12-05 分区态 = stock 切片 + FF 尾，与 11-29 全量 1MB 写入（尾部完好、曾正常运行一周）**并不等价**；「尾部数据缺失」由此升级为根因候选之一（教训 §七.7 同步升格）。工程规则不变：保持官方 preloader、bl2 写分区全量、串口先行。
 
 ### L2 软重启验证假象（放大器）
 分区写入时官方 uboot 的 RAM 实例仍在运行，写入完成后它顺手执行的 `boot_ubi` 引导的是旧链（官方 uboot 引导 run#11 本就无任何障碍）。因此：
@@ -143,7 +143,7 @@ NAND 三层现状（回读哈希实证）：
 
 本故障闭环：mtk_uartboot 注入（BROM 免 strap）→ RESET 按钮 bootmenu 入口 → mzwrt 官方 Flash-NAND 两段式安装（preloader + fip-fit + recovery → recovery 内刷 sysupgrade），冷启动 x3 复验通过，设备恢复 mzwrt 稳态（LAN 192.168.10.1）。
 
-根因定案：12-05 变砖 = 引导链手术同时更换 BL2 与 FIP，stock 出厂 BL2 `b7e19b2c` 与 fip-fit 组合在 preloader 阶段 `System halt!`（TTL 实测，早于 U-Boot）；对照 = 换回官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit，冷启动 ×3 通过。救援中出现的间歇性 T0 halt 与 stock preloader DDR 训练冷态/温度敏感一致，属同一 BL2 变量的另一表现。65MB 大镜像本身无引导问题（官方链实跑通过），不是变砖原因。
+根因定案：12-05 变砖 = 引导链手术同时更换 BL2 与 FIP，stock 出厂 BL2 `b7e19b2c` 与 fip-fit 组合在 preloader 阶段 `System halt!`（TTL 实测，早于 U-Boot）；对照 = 换回官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit，冷启动 ×3 通过。救援中出现的间歇性 T0 halt 与 stock preloader DDR 训练冷态/温度敏感一致，属同一 BL2 变量的另一表现。65MB 大镜像本身无引导问题（官方链实跑通过），不是变砖原因。**2026-12-09 补注**：12-05 的 bl2 写入宏 `mtd erase bl2` 整分区擦除，清除了出厂尾部 8,018B 数据——12-05 分区态（切片+FF 尾）与 11-29 全量写入态（尾部完好、曾正常运行）不等价；「配对语义 / 尾部数据缺失 / DDR 冷态敏感」三候选机制未分离定案，工程结论（保持官方 preloader、勿混搭、串口先行）在任一候选下均成立。
 
 「直刷 sysupgrade 无配置」= uboot 菜单直刷绕过了 recovery→sysupgrade 两段式导致无 rootfs_data overlay。
 

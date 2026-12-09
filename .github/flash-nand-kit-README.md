@@ -34,6 +34,7 @@ kit 的官方 ddr4 preloader（`50aa4a8c`）是唯一被两颗 FIP 分别实证�
 
 - 判据是**分区布局语义**（NMBM/BMT 尾部表），不是项目血统——跨来源组合照样成立。
 - 自构建 master bl2 只配自家 `fip-fixed-parts`（`c30c0494`，fixed-parts 配套）；该对 12-07 已清场删除。
+- ⚠️ `59414d69` + fip-fit 的 halt 实测**未留逐字串口记录**（12-07 会话内完成、产物随即清场）；如需复测，按 `uboot.yml` 流水线重新生成后验证。
 - 实操：**两颗 FIP 都留在 `50aa4a8c`，不要换 BL2**。切官方 FIP 只换 FIP 本身，但会失去 webui；
   绝不可用 `59414d69` 配现役 fip-fit（M2.5 实测 halt）。证据原文见
   `docs/incident-20261205-fipfit-brick.md` §结案 与 `docs/ch341a-ttl-rescue-runbook-20261205.md` §四 M2.5 / §十一。
