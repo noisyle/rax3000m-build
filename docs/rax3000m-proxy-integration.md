@@ -7,6 +7,11 @@
 > （PassWall 26.12.1 + sing-box 1.14.8，主节点 JMS VLESS+Reality，出口 IP 双对比通过，
 > google generate_204=204）。当天二次审计后定案 run#20 起「只烤 app 清单缺口三件，
 > app / 核心 / geo 全部运行时」（见 §二/§七）。
+>
+> **2026-12-09 状态**：run#21（25.12.6 r33311）实机刷入 + 按 §七 配方运行时装机完成
+> （app 26.12.1-r1 + i18n + sing-box 1.14.8 + geo 官方源；装机新踩两坑 + nft 链缺失
+> 修复见 §七 12-09 晚记录）；透明代理经「上游纯净对照」在 OUTPUT 与 PREROUTING
+> 双路径实锤（验证前提见 §四 附注）。
 
 ## 一、构建层与运行层解耦
 
@@ -90,6 +95,14 @@ chinadns-ng 511283→399564 / dns2socks 24705→17830 / tcping 65747→5724）�
      （联通 IPv6）。
    两者不同才证明真实翻墙；`generate_204` 只证 TCP/TLS 通（作快速探针仍好用，
    run#19 实测 204）。
+   **前提（2026-12-09 补，重要）**：WAN 上游是 K2P（其 ShellCrash 在跑）时，direct
+   出口查询会被上游劫持污染——RAX 上 direct/socks5 同显节点 IP 未必是 RAX 自己在
+   代理，可能是 K2P 接管的。金标准需在**上游无代理**时测：暂停 K2P ShellCrash 后
+   复测（diag31），direct 出口 = 节点 IP（`23.106.129.49`）且 nft redirect counter
+   真实增长 → 透明代理实锤；同法在 LAN 客户端（PREROUTING 路径）复测通过。
+   ⚠️ K2P ShellCrash 会把 RAX 发往节点的隧道流量再套一层 clash（TCP 握手 1.2ms
+   即被本地应答、Reality TLS 握手被拦），google 204 延迟 1.0s → 4–6s；主路由单层
+   拓扑下无此问题（已确认未来只在主路由跑科学上网，不修 K2P）。
 2. **时间先校准**：证书严格校验依赖系统时间；chrony 境内四源已固化（见
    package-selection §三）。
 3. **回落页检查**：按节点域名访问应看到服务端回落内容——VLESS+TLS+fallbacks 正常形态。
@@ -182,6 +195,36 @@ chinadns-ng 511283→399564 / dns2socks 24705→17830 / tcping 65747→5724）�
 **实机验收存档（run#19）**：230 包、overlay 45.7M/85.3M（57%；大头 sing-box 83M
 未 strip + geo 24.4M，将来紧张可换裁剪版或烤入 squashfs）、passwall boot enabled、
 6 VLESS 节点（n1–n6）+ 主节点 n2、代理/直连出口 IP 分离（§四）。
+
+**12-09 晚实录（run#21 实机装机，25.12.6 r33311-981c978eff / kernel 6.12.112）**
+
+装机件：app `26.12.1-r1` apk 876,027B（`4ca4f9fd6cda62bf`）+ i18n zh-cn 17,682B
+（`bbd518bd7fc7ca22`）+ sing-box 1.14.8 裸二进制（tar.gz `c46e33b267e1614f`，
+30,104,029B → `/usr/bin/sing-box` 87,025,256B）+ geo 官方源直装。装后 229 包 /
+52.9MiB，overlay 45.3M/85.1M（56%）。新踩两坑：
+
+1. **ip-tiny world 冲突**：app 依赖 ip-full，run#21 镜像 world 显式钉 ip-tiny →
+   `apk add` 报冲突。解法：`apk del ip-tiny` 后 `apk add --allow-untrusted` 两件
+   成功（ip-full 自动补齐，ddns 的 `ip` 虚拟依赖由 ip-full 继续满足）。
+2. **nft 标准链缺失**：`nftables.sh` `gen_nft_tables()`（~line 149）的
+   「表已存在则跳过」守卫，导致 `inet passwall` 表存在时 4 个标准 hook 链
+   （mangle_output/nat_output/dstnat/mangle_prerouting）不建，app.sh 规则插入全报
+   `No such file or directory`。解法：`nft -f -` 补建 4 链 →
+   `nft flush table inet passwall` → 重载 `PSW_RULE.nft`，109 条规则到位。
+   （链名双轨制：标准名链 = hook 入口，`PSW_` 前缀链 = 规则主体，jump 互跳。）
+
+配置预置：uci-defaults 生成 `/etc/config/passwall`（108 section，`myshunt` 分流 +
+6 shunt_rules）+ 订阅 7 节点；规则自动更新本次随预置写入
+（update_week_mode=7 / 4:00，jsdelivr Loyalsoldier 源），crontab 任务在位——
+§七 第 8 步的手工补写被预置覆盖，无需再做。
+
+**透明代理实锤（diag31，上游纯净对照）**：暂停 K2P ShellCrash 后——
+RAX 本机 direct 出口 = 节点 IP `23.106.129.49`（与 socks5 一致、与 K2P 真实 WAN
+60.24.98.228 分离），nft redirect counter 前后增量（psw_gfw 128→148、
+1.1.1.1:53 47→50）；PC（LAN 客户端）http/https 出口同为节点 IP → OUTPUT 与
+PREROUTING 双路径同时验证。google generate_204 = 204 / 1.0s（单层）。
+ diag 诊断脚本存档：`%TEMP%\opencode\run21-verify\pw-install\`（diag29–34 /
+k2p-diag1–2 / k2p-stop / k2p-restore）。
 
 ## 八、合规
 
