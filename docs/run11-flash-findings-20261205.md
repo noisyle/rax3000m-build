@@ -21,7 +21,7 @@
 ### L1 引导层：大镜像在旧链下不生效（机制未定案）
 - **现象**：22.56 MiB（mzwrt 24.10 recovery）✓ / 28.25 MiB（mzwrt 25.12 sysupgrade）✓ / 48.37 MiB（自编 recovery）内核起但 init 死循环（红灯闪）/ 64.99 MiB（run #11、c091498）旧链下未生效。官方链 `ubi read $loadaddr fit`（size 可选 = 读整卷）引导 65MB 卷完整成功。
 - **历史归因**：曾判定为「fip-fit 读大卷挂死」，但缺串口证据，且与 12-07 TTL 实测（halt 在 preloader 阶段、早于 U-Boot）矛盾——读卷代码尚未运行。此归因已不作根因，仅保留体积级联现象。
-- **32MiB 数字的来源**：bl-mt798x issue #153 的他人串口日志（FIT 加载点 `0x460000cc`、kernel 解压 `0x48000000`、34.5MiB initrd 越界 → `new format image overwritten`），差值 `0x2000000` = 32MiB 为内存布局推导，非本项目源码分析，也非精确标定阈值。该报告注明 20241115 老版无此问题，方向与旧归因相反。
+- **32MiB 数字的来源**：bl-mt798x issue #153 的他人串口日志（FIT 加载点 `0x460000cc`、kernel 解压 `0x48000000`、34.5MiB initrd 越界 → `new format image overwritten`），差值 `0x2000000` = 32MiB 为内存布局推导，非本项目源码分析，也非精确标定阈值。该报告注明 20241115 老版无此问题，方向与旧归因相反。2026-12-09 已核 issue 原文：2025-10-02 提出、open；实录 38.6MiB FIT / 34.5MiB ramdisk 加载失败；「32」原文未出现，确系内存布局推导；末句原文「The older release like 20241115 does not have this problem」。
 - **工程处理**：瘦镜像 ≤28MiB 作为风险规避纪律（run#19/#21 实机验证），CI 28/29MB 门禁为保守余量，不再解释为硬性技术边界。
 
 ### L2 配置层：预置把 netmask 覆盖成 /32
@@ -141,7 +141,7 @@ RAX LAN 192.168.3.0/24 (br-lan, dnsmasq 池 .100-.249) ── PC 有线 = 192.16
 1. **BL2 与 FIP 应视为独立变量，换 FIP 时不要顺手换 BL2**：本次同时更换两颗引导件，stock 出厂 BL2 `b7e19b2c` + fip-fit 在 preloader 阶段 halt；换回官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit 则冷启动 ×3 通过。字节哈希命中不等于这对组合可引导。
 2. **不要用「官方 uboot 的 mtd erase/write」写 bl-mt798x 的 bl2/fip**：两侧虽同属 NMBM/BMT 体系，但版本代际与内嵌分区表注入语义不同，字节精确 ≠ 物理布局语义一致（「同血统」非普适规则；现役官方 ddr4 preloader + fip-fit 即跨来源配套）
 3. **bl2 分区的实际数据长度可能大于单文件切片**（本次 230,232B 提取后分区尾部仍有 8KB 非 FF 数据；回滚应写分区全量 1MB 含 FF padding，而非切片）
-4. **fip-fit 版本口径**：现役件 banner 实证 U-Boot 2022.07 **2025-02-08 编译**（旧版基座合并主线 FIT #80——2024-09-10 合并——后重编译，编译日期与分发日期同日），非「2023-09 老版」；`Sep 18 2023` 是同站 **expand/stock 旧变体**的编译日期，曾误归因于 fip-fit（2026-12-09 勘误）。issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题，与「老版缺 FIT 支持导致挂死」的旧解释相反。
+4. **fip-fit 版本口径**：现役件 banner 实证 U-Boot 2022.07 **2025-02-08 编译**（旧版基座合并主线 FIT #80（commit `68913c96` 2024-09-10 直推入库，作者 Tianling Shen，无 GitHub PR merge 记录）后重编译，编译日期与分发日期同日），非「2023-09 老版」；`Sep 18 2023` 是同站 **expand/stock 旧变体**的编译日期，曾误归因于 fip-fit（2026-12-09 勘误）。issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题，与「老版缺 FIT 支持导致挂死」的旧解释相反。**2026-12-09 上游四项引用补核全过**：#80 = commit `68913c96` 2024-09-10 直推入库（非 GitHub merge 流程）；#153 原文核毕（2025-10-02 open，末句「The older release like 20241115 does not have this problem」）；issue #90（M2.5 同款日志）结案归因 = NAND 硬件烧毁（同签名异根因，佐证 halt 属引导介质失败族）；上游无 DHCP 已获 usage wiki 第一方原文（见上行）。
 4. PC 侧 `netsh set address static` 会把接口 DHCP 模式锁死（后续 renew 全部空操作）；`route add` 的 on-link 用 gateway 0.0.0.0 而非自身 IP
 
 ### 8.6 当前拓扑与状态（挂死时点）
@@ -181,7 +181,7 @@ PC WiFi ─ K2P WiFi 2.0/24
 | 来源锁定 | fip-fit（banner `U-Boot 2022.07 Feb 08 2025`，编译日期 = drive.wrt.moe 上传/分发日期 2025-02-08；⚠️ 本格原记 banner `Sep 18 2023` 系 expand/stock 旧变体日期误归因，2026-12-09 勘废）= **1715173329 改版**，源自 hanwckf/bl-mt798x（MTK 原厂 ATF + uboot），基于 2022.07 稳定版并加了 DHCP 自动下发；`fit` 变体即主线 FIT 支持版（245.56KB，区别于 stock/expand 的 691KB）；分发说明见 drive.wrt.moe/uboot/mediatek + 转载（netshare.jizhiku.net/archives/1220），上游 usage `cmi.hanwckf.top/p/mt798x-uboot-usage` |
 | board | **`SOC=mt7981 BOARD=cmcc_rax3000m`**（SPI-NAND 版官方支持，默认 IP 192.168.1.1；emmc 版为 `cmcc_rax3000m-emmc`） |
 | 免编译产物 | release 20241115：`bl-mt798x-release-20241115.7z`（1.5MB，含各 board bl2+fip）；`./build.sh` 自编译亦可（aarch64 交叉工具链）。⚠️ 自编译产物 = **上游原版**（无 DHCP），与现役 1715173329 改版不等价 |
-| webui 行为（与实测一致） | 按住 RESET ≥5-15s 通电 → failsafe webui；`192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；串口 `mtkupgrade fw/fip` TFTP 刷写。**DHCP：现役改版支持自动下发（PC 无需静态 IP，教程实证直接进 192.168.1.1）；上游原版不支持、需静态 192.168.1.100**——两者不可混为一谈 |
+| webui 行为（与实测一致） | 按住 RESET ≥5-15s 通电 → failsafe webui；`192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；串口 `mtkupgrade fw/fip` TFTP 刷写。**DHCP：现役改版支持自动下发（PC 无需静态 IP，教程实证直接进 192.168.1.1）；上游原版不支持、需静态 192.168.1.100（usage wiki 第一方原文「因uboot不支持DHCP功能，需要把电脑的IP地址设置成固定IP」，2024-11-19 版）**——两者不可混为一谈 |
 | **FIT 支持与版本口径** | release 20241115 CHANGELOG 含 **`uboot: support mainline FIT image` (#80，2024-09-10 合并)**、failsafe boot into initramfs (#82)、flashing timeout 180s (#98)。现役 fip-fit 编译日期 2025-02-08（banner 实证），晚于 #80；issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题。32MiB 数字来自该 issue 他人串口日志的内存布局推导，非本项目源码常量，也非精确标定阈值 |
 | 写入路径（关键约束） | bl2/fip 分区 dts read-only（§3.3）→ 官方链下无软通道写 bootloader。回滚 web uboot 的完整链：**TFTP 引导「fdt 去 read-only 的特殊 recovery」（官方链可引导；initramfs 大卷未实测，体积从瘦做起）→ 该 recovery 内用 mtd 工具成对写入 bl-mt798x 的 bl2+fip（NMBM/fixed-parts 配套，勿单写 fip）→ webui 上线，此后刷写全走网页**；替代路径 = 编程器（mtd0 备份在库） |
 | 兼容性注意 | bl-mt798x uboot 与官方 uboot 的 env 位置不同（bl-mt798x 用自己的 env 分区/机制，官方用 mtd3+UBI 混合）——**切换 bootloader 后首启需检查引导行为**；瘦镜像 <32MiB 使两代 uboot 均可引导，切换风险有限 |

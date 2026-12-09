@@ -51,7 +51,7 @@
 |---|---|---|
 | M1 | 出现输出（哪怕是乱码或 `F0: xxxx` 类代码） | 接线通 ✓ |
 | M2 | preloader/DRAM 训练输出（`F0:/F1:/K0:` 之类代码行） | BL2 活 ✓（出厂件正常） |
-| M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。含义：①接线通 ✓ ②BL2 活 ✓ ③**stock BL2 `b7e19b2c` + fip-fit 的配对在裸读路径下失败**（对照 = 官方 ddr4 preloader `50aa4a8c` + 同颗 fip-fit 冷启动 ×3 通过）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 mtk_uartboot 注入（实际有效路径，§十一）|
+| M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。（2026-12-09 补核：该 issue 结案归因 = NAND 硬件烧毁、CPU 加电找不到 NAND——同签名异根因，佐证 M2.5 halt 属「引导介质/下阶段装载失败」族；不影响本项目三候选未定案口径）含义：①接线通 ✓ ②BL2 活 ✓ ③**stock BL2 `b7e19b2c` + fip-fit 的配对在裸读路径下失败**（对照 = 官方 ddr4 preloader `50aa4a8c` + 同颗 fip-fit 冷启动 ×3 通过）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 mtk_uartboot 注入（实际有效路径，§十一）|
 | M3 | `U-Boot 2022.07 ...` banner（fip-fit 编译日期 Feb 08 2025） | fip-fit 活 ✓ |
 | M4 | `Hit any key to stop autoboot: 3` / bootmenu 倒计时 | **按住 Enter 狂敲** → 进 CLI 或 bootmenu |
 | M5 | 倒计时错过 → autoboot 继续 → **中途永久静默**（潜在的大卷加载问题） | 仅适用于 BL2/FIP 已正常引导的场景；本次 12-05 挂死在 M2.5 更早阶段，不走此路径 |

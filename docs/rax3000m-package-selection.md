@@ -42,7 +42,7 @@ CONFIG_PACKAGE_apk-mbedtls=y
 | `v2ray-geoip` / `v2ray-geosite` | 分流数据（仅 `_shunt` 分流节点需要） | PassWall 的 LUCI_DEPENDS 不含；官方 feed 的 `net/v2ray-geodata` 提供两包，运行动时 `apk add v2ray-geoip v2ray-geosite` 即可（run#20+ 不烤入，理由见下） |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
 | `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |
-| `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端；上游境内四源（uci-defaults #8，「服务→Chrony」页管理） |
+| `chrony` / `luci-app-chrony` | 时间同步 | TLS 证书校验依赖准确时间；首启脚本停用 busybox `sysntpd` 避免双客户端；上游境内四源（uci-defaults #8，「服务→Chrony」页管理）；实测占用（12-09 run#21 设备）：安装 255 KiB，chronyd RSS ≈1 MiB（此前估算值已实测关闭） |
 | `ca-bundle` | 证书信任链 | 严格校验（`skip-cert-verify=false`）依赖它；精简清单已确认保留 |
 
 geo 数据在官方 feed 由 `net/v2ray-geodata` 的 Makefile 生成两个包（geoip 202610050438-r1 /
