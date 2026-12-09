@@ -226,6 +226,28 @@ PREROUTING 双路径同时验证。google generate_204 = 204 / 1.0s（单层）�
  diag 诊断脚本存档：`%TEMP%\opencode\run21-verify\pw-install\`（diag29–34 /
 k2p-diag1–2 / k2p-stop / k2p-restore）。
 
+**重刷后恢复路径（2026-12-09 定案，UI 能力实测）**
+
+LuCI 软件页 = `luci-app-package-manager`（25.12 起 `software.js` 移入此包），
+「上传包」背后执行裸 `apk install`（`/tmp/upload.apk`），**无 `--allow-untrusted`
+开关**；对第三方签名 apk 实测报 `UNTRUSTED signature`（i18n apk 实装验证）。
+故恢复路径分两段：
+
+- **必须 SSH 的唯一一步**：上传 app + i18n 两件 apk →
+  `apk del ip-tiny`（world 冲突；此步也可在软件页 Remove ip-tiny 完成）→
+  `apk add --allow-untrusted /tmp/luci-app-passwall*.apk /tmp/luci-i18n*.apk`。
+- **其余全页面可完成**：
+  1. geo：软件页搜 `v2ray-geoip` / `v2ray-geosite`（官方源、官方签名）；
+  2. sing-box：app 装好后「App Update」页在线拉取（run#19 实测全链路通过）；
+  3. 订阅/节点：PassWall 页导入（base64），字段对齐 §三；
+  4. 规则更新周期：PassWall 规则页设置（重刷后 uci-defaults 首启自动预置）；
+  5. 若遇「规则插入 No such file or directory」（nft 链缺失，一次性中间态）：
+     `passwall stop` → `nft flush table inet passwall` → `start` 即自愈
+     （diag28 实证 109 规则自动到位）。
+- 顺序依赖：geo 不依赖 app；sing-box 的 App Update 页依赖 app 先装。
+- 进阶（未实测）：将 PassWall 官方签名公钥放入 `/etc/apk/keys/` 可解除 UI 上传
+  签名拒绝，但放 key 本身仍需一次 SSH，只省命令不省通道。
+
 ## 八、合规
 
 以上仅用于自有测试环境的运维与固件维护；实际使用请遵守相关法律法规。
