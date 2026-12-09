@@ -125,8 +125,8 @@ OpenWrt 的 `include/image.mk` 用 `prepare_rootfs(...,$(TOPDIR)/files)` 自动�
     | recovery | `openwrt-…-initramfs-recovery.itb`（KERNEL_INITRAMFS_SUFFIX，默认必产出） |
     | sysupgrade（瘦镜像） | `openwrt-…-squashfs-sysupgrade.itb`（镜像名不含 nand 段） |
     | 官方链 fip | `openwrt-…-nand-ddr4-bl31-uboot.fip`（非现役 fip-fit，归档弹药） |
-- 体积门禁：sysupgrade >28MB 警告 / >29MB 失败（fip-fit 大卷挂死线，22.56/28.25MiB
-  实证安全）；recovery >24MB 警告 / >30MB 失败（RAM 装载预算，22.56MiB 可用 / 48MB 挂死）。
+- 体积门禁：sysupgrade >28MB 警告 / >29MB 失败（体积级联观测下的风险规避纪律，22.56/28.25MiB
+  实证正常，非精确技术边界）；recovery >24MB 警告 / >30MB 失败（RAM 装载预算，22.56MiB 可用 / 48MB 异常）。
 - 命名纪律：**不学 mzwrt 改名 MzWrt 前缀**——文件名 = tftp-root 弹药牌 / uboot 菜单
   取货牌，改名即断弹药链。
 - 本地归档原则：kit 即归档单位（镜像 + `manifest` + `sha256sums` + `config.buildinfo` +

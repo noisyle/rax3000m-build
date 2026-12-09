@@ -18,11 +18,11 @@
 
 刷入后引导失败的根因是多层问题叠加，每层都有独立证据：
 
-### L1 引导层：fip-fit 大卷挂死
-- **结论**：fip-fit 对 fit 卷的读取存在大卷挂死（非截断常数）——65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断，≤28MB 安全。官方链 `ubi read` 读整卷无此 bug。
-- **体积级联证据**：22.56 MiB（mzwrt 24.10 recovery）✓ / 28.25 MiB（mzwrt 25.12 sysupgrade）✓ / 48.37 MiB（自编 recovery）内核起但 init 死循环（红灯闪）/ 64.99 MiB（run #11、c091498）uboot 放弃（绿灯停车）
-- **对照实验排除**：FIT 信封同构、fdt 逐字节相同、卷名/容量正确、写入器同源、内核形态合法、.config 仅 2 条覆盖；自编 recovery bisect（50MB 红灯闪 = 内核起 init 死）共同收敛于此。
-- **官方 uboot 侧终审**：`ubi read $loadaddr fit`（size 可选 = 读整卷），65MB 卷完整引导成功。
+### L1 引导层：大镜像在旧链下不生效（机制未定案）
+- **现象**：22.56 MiB（mzwrt 24.10 recovery）✓ / 28.25 MiB（mzwrt 25.12 sysupgrade）✓ / 48.37 MiB（自编 recovery）内核起但 init 死循环（红灯闪）/ 64.99 MiB（run #11、c091498）旧链下未生效。官方链 `ubi read $loadaddr fit`（size 可选 = 读整卷）引导 65MB 卷完整成功。
+- **历史归因**：曾判定为「fip-fit 读大卷挂死」，但缺串口证据，且与 12-07 TTL 实测（halt 在 preloader 阶段、早于 U-Boot）矛盾——读卷代码尚未运行。此归因已不作根因，仅保留体积级联现象。
+- **32MiB 数字的来源**：bl-mt798x issue #153 的他人串口日志（FIT 加载点 `0x460000cc`、kernel 解压 `0x48000000`、34.5MiB initrd 越界 → `new format image overwritten`），差值 `0x2000000` = 32MiB 为内存布局推导，非本项目源码分析，也非精确标定阈值。该报告注明 20241115 老版无此问题，方向与旧归因相反。
+- **工程处理**：瘦镜像 ≤28MiB 作为风险规避纪律（run#19/#21 实机验证），CI 28/29MB 门禁为保守余量，不再解释为硬性技术边界。
 
 ### L2 配置层：预置把 netmask 覆盖成 /32
 - OpenWrt 25.12 `config_generate` 生成的 lan 是 **CIDR 内联形式**（`ipaddr '192.168.10.1/24'`，无独立 netmask 选项）
@@ -120,15 +120,14 @@ RAX LAN 192.168.3.0/24 (br-lan, dnsmasq 池 .100-.249) ── PC 有线 = 192.16
 写入完成后的 `run boot_ubi` 引导 run#11「成功」（DHCP/SSH/PassWall 全活），但那次引导由官方 uboot 的 **RAM 实例**完成——**stock BL2 + fip-fit 从未被真实执行**。
 **铁律：分区写入后必须冷启动（拔电重插）验证，软重启结果不代表新引导链可用。**
 
-### 8.3 冷启动挂死与读卷结论
+### 8.3 冷启动挂死与引导链结论
 - **冷启动（含 RESET 上电变体）全部挂死**：灯不亮（内核未起）、无 DHCP、192.168.1.1/10.1 ARP 全静默
-- failsafe webui 亦未存活（两轮 RESET 20-30s 探测静默）——挂点在 fip-fit uboot 早期（failsafe 检测之前或 failsafe 路径本身）
-- **fip-fit 大卷挂死**：
-  - 65MB sysupgrade（fitblk 模式）→ 读取挂死（绿灯停车 = led-running = 内核已起但 fitblk 挂载失败）
-  - 48.37MB initramfs recovery（全量加载 RAM）→ 内核部分加载后 initrd 截断 → 红灯闪复位循环
-  - 22.56/28.25 MiB 正常
-- **run#11 能在官方链上运行与 fip-fit 无关**（官方 `ubi read` 读整卷无此 bug）
-- **瘦镜像 <28MB 的方向成立**：约束来自 fip-fit 的 web 刷写/引导路径
+- failsafe webui 亦未存活（两轮 RESET 20-30s 探测静默）
+- **12-07 TTL 实测定位挂点**：preloader 码块打印完整后 `System halt!`，挂在 BL2 加载 FIP 阶段、早于 U-Boot（runbook §四 M2.5）。这解释了 webui 为何未存活——根本走不到那一步。
+- **关键变量是 BL2**：本次同时把在役官方 ddr4 preloader `50aa4a8c` 换成 stock 出厂件 `b7e19b2c`。12-07 换回 `50aa4a8c` + 同一颗 fip-fit `2821db8d`，冷启动 ×3 通过。
+- **体积级联现象**（22.56/28.25 MiB 正常、48.37 MiB init 死循环、65 MB 旧链未生效）保留为观测记录，不再作为本次挂死的根因；「fip-fit 读大卷挂死」缺少串口证据且与 halt 阶段矛盾（见 §二 L1）。
+- **run#11 在官方链上运行正常**（官方 `ubi read` 读整卷），65MB 镜像本身不是砖因。
+- **瘦镜像 <28MB 方向成立**：作为风险规避纪律，不等于精确技术边界。
 
 ### 8.4 救援路径
 | 通道 | 判定 |
@@ -139,9 +138,10 @@ RAX LAN 192.168.3.0/24 (br-lan, dnsmasq 池 .100-.249) ── PC 有线 = 192.16
 | SPI-NAND 编程器（CH341A SOP8 夹具 + NeoProgrammer，W25N01GV 裸 page 读写） | 兜底：先整片读出对比 mtd0 备份验证坏块映射一致性，再线性写头部 bl2/fip 区域 |
 
 ### 8.5 新增教训（构建/运维层）
-1. **不要用「官方 uboot 的 mtd erase/write」写 bl-mt798x 的 bl2/fip**：两侧虽同属 NMBM/BMT 体系，但版本代际与内嵌分区表注入语义不同，字节精确 ≠ 物理布局语义一致（「同血统」非普适规则；现役 stock preloader + fip-fit 即跨来源配套）
-2. **bl2 分区的实际数据长度可能大于单文件切片**（本次 230,232B 提取后分区尾部仍有 8KB 非 FF 数据；回滚应写分区全量 1MB 含 FF padding，而非切片）
-3. **fip-fit（bl-mt798x 2023-09 构建）的挂死 bug**：65MB fitblk 卷读取挂死；新版 bl-mt798x（20241115，含 mainline FIT 支持 #80）**可能已修**——TTL 救回后可实测新版，若修则「web ui + 大镜像」双赢
+1. **BL2 与 FIP 应视为独立变量，换 FIP 时不要顺手换 BL2**：本次同时更换两颗引导件，stock 出厂 BL2 `b7e19b2c` + fip-fit 在 preloader 阶段 halt；换回官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit 则冷启动 ×3 通过。字节哈希命中不等于这对组合可引导。
+2. **不要用「官方 uboot 的 mtd erase/write」写 bl-mt798x 的 bl2/fip**：两侧虽同属 NMBM/BMT 体系，但版本代际与内嵌分区表注入语义不同，字节精确 ≠ 物理布局语义一致（「同血统」非普适规则；现役官方 ddr4 preloader + fip-fit 即跨来源配套）
+3. **bl2 分区的实际数据长度可能大于单文件切片**（本次 230,232B 提取后分区尾部仍有 8KB 非 FF 数据；回滚应写分区全量 1MB 含 FF padding，而非切片）
+4. **fip-fit 版本口径**：现役件 banner 实证 U-Boot 2022.07 **2025-02-08 构建**（含 mainline FIT #80，2024-09-10 合并），非「2023-09 老版」；`Sep 18 2023` 是 U-Boot 编译日期，与分发打包日期不同。issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题，与「老版缺 FIT 支持导致挂死」的旧解释相反。
 4. PC 侧 `netsh set address static` 会把接口 DHCP 模式锁死（后续 renew 全部空操作）；`route add` 的 on-link 用 gateway 0.0.0.0 而非自身 IP
 
 ### 8.6 当前拓扑与状态（挂死时点）
@@ -162,7 +162,7 @@ PC WiFi ─ K2P WiFi 2.0/24
 ### 6.1 决策内容
 | 项 | 决策 |
 |---|---|
-| 镜像路线 | **瘦镜像**（兼容 fip-fit web 版 uboot 的 32MiB 读卷 cap）：官方默认包集 + **LuCI + 中文烤入**（约 20-22MB），PassWall 全家改为**运行时装** |
+| 镜像路线 | **瘦镜像**（≤28MiB 风险规避纪律，非已证实的 32MiB 硬 cap）：官方默认包集 + **LuCI + 中文烤入**（约 20-22MB），PassWall 全家改为**运行时装** |
 | LAN 定编 | **192.168.3.1/24**（✅ 源码已改 `99-rax3000m-custom` + `files/etc/rc.local` 护栏同步；独立网段避让 K2P 2.0/24，兼消双网卡歧义） |
 | WAN | DHCP（官方默认 eth1，✅ 无需改） |
 | WiFi | 默认启用、无密码（✅ 预置既有行为，保持） |
@@ -178,11 +178,11 @@ PC WiFi ─ K2P WiFi 2.0/24
 ### 6.3 web 版 uboot 调研结论（bl-mt798x）
 | 项 | 结论 |
 |---|---|
-| 来源锁定 | fip-fit（`U-Boot 2022.07 Sep 18 2023`）= **hanwckf/bl-mt798x** 工程（MTK 原厂 ATF + uboot + 简易 webui）构建；usage 文档 `cmi.hanwckf.top/p/mt798x-uboot-usage` |
+| 来源锁定 | fip-fit（banner `U-Boot 2022.07 Sep 18 2023`，分发打包 2025-02-08）= **hanwckf/bl-mt798x** 工程（MTK 原厂 ATF + uboot + 简易 webui）构建；`fit` 变体本身即主线 FIT 支持版（245.56KB，区别于 stock/expand 的 691KB）；usage 文档 `cmi.hanwckf.top/p/mt798x-uboot-usage` |
 | board | **`SOC=mt7981 BOARD=cmcc_rax3000m`**（SPI-NAND 版官方支持，默认 IP 192.168.1.1；emmc 版为 `cmcc_rax3000m-emmc`） |
 | 免编译产物 | release 20241115：`bl-mt798x-release-20241115.7z`（1.5MB，含各 board bl2+fip）；`./build.sh` 自编译亦可（aarch64 交叉工具链） |
 | webui 行为（与实测一致） | 按住 RESET ≥15s 通电 → failsafe webui；PC 静态 `192.168.1.100` → `192.168.1.1` 上传 sysupgrade/factory；`/uboot.html` 可刷 FIP 本身；**uboot 不支持 DHCP**；串口 `mtkupgrade fw/fip` TFTP 刷写 |
-| **32MiB cap 的新线索** | release 20241115 CHANGELOG 含 **`uboot: support mainline FIT image` (#80)**、failsafe boot into initramfs (#82)、flashing timeout 180s (#98)——现役 fip-fit 是 2023-09 构建（早于 #80），**新版 bl-mt798x 或已无 32MiB 读卷上限**，待实测；若成立则「web ui + 大镜像」双赢 |
+| **FIT 支持与版本口径** | release 20241115 CHANGELOG 含 **`uboot: support mainline FIT image` (#80，2024-09-10 合并)**、failsafe boot into initramfs (#82)、flashing timeout 180s (#98)。现役 fip-fit 分发打包 2025-02-08，晚于 #80；issue #153 报告者称 20241115 老版无大 initramfs 覆盖问题。32MiB 数字来自该 issue 他人串口日志的内存布局推导，非本项目源码常量，也非精确标定阈值 |
 | 写入路径（关键约束） | bl2/fip 分区 dts read-only（§3.3）→ 官方链下无软通道写 bootloader。回滚 web uboot 的完整链：**TFTP 引导「fdt 去 read-only 的特殊 recovery」（官方链可引导，50MB 级无约束）→ 该 recovery 内用 mtd 工具成对写入 bl-mt798x 的 bl2+fip（NMBM/fixed-parts 配套，勿单写 fip）→ webui 上线，此后刷写全走网页**；替代路径 = 编程器（mtd0 备份在库） |
 | 兼容性注意 | bl-mt798x uboot 与官方 uboot 的 env 位置不同（bl-mt798x 用自己的 env 分区/机制，官方用 mtd3+UBI 混合）——**切换 bootloader 后首启需检查引导行为**；瘦镜像 <32MiB 使两代 uboot 均可引导，切换风险有限 |
 

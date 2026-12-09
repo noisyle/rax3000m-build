@@ -90,11 +90,11 @@
 | 项 | 事实 |
 |---|---|
 | 本仓库产物实刷记录 | **run #19（main @ `f760185`，OpenWrt v25.12.6，sysupgrade.itb 13,107,470 B = 12.50 MiB，SHA256 `f0a35035…`）2026-12-08 webui 两段式刷入成功**：recovery（`43930a65…`）webui 上传 → recovery 内 `sysupgrade -n` → 首启 `192.168.3.1`。验收：flow_offloading/hw 双 1、packet_steering=1、chrony 接管（sysntpd 停）、apk TUNA 换源、双频 wireless enabled、ubi overlay 正常（ubi0_3）、free 383MB；冷启动 ×3 已通过（2026-12-08 用户实测，复位后 chrony ~1 分钟内恢复对时）。run #11（`496212bf…` 65MB）已成历史 |
-| 引导链（在役） | **官方 ddr4 preloader（`50aa4a8c…`）+ fip-fit（`2821db8d…`，banner 实证 U-Boot 2022.07 **2025-02-08** 构建，drive.wrt.moe 系——年代归因 2026-12-08 修正，原「2023-09 构建」归因废弃）+ 自构建 run#19**，LAN `192.168.3.1`。12-05 挂死态已成历史；12-07 复活的 mzwrt 25.12 态已被 run#19 换代。见故障档案 `incident-20261205-fipfit-brick.md` §结案 与恢复手册 `ch341a-ttl-rescue-runbook-20261205.md` §十一 |
-| c091498 / run #11 早期失败根因 | **fip-fit（2022-2023 社区 uboot）对大卷挂死**（最终形态，非 ~32MiB 截断常数）：65MB fitblk 卷读取挂死、48MB initramfs 全量加载截断、≤28MB 安全；官方链 `ubi read` 读整卷无上限。演化史见 incident 文档 §四 |
+| 引导链（在役） | **官方 ddr4 preloader（`50aa4a8c…`）+ fip-fit（`2821db8d…`，banner `U-Boot 2022.07 Sep 18 2023`，分发打包 2025-02-08，含 mainline FIT #80；drive.wrt.moe 系）+ 自构建 run#19**，LAN `192.168.3.1`。该组合冷启动 ×3 实证，BL2 保持不变是 12-05 事故的教训。12-05 挂死态已成历史；12-07 复活的 mzwrt 25.12 态已被 run#19 换代。见故障档案 `incident-20261205-fipfit-brick.md` §三/§结案 与恢复手册 §十一 |
+| c091498 / run #11 早期失败 | 大镜像在旧链下不生效（体积级联现象：22.56/28.25MiB 正常、48.37MiB init 死循环、65MB 未生效）；官方链 `ubi read` 读整卷无此问题。「fip-fit 读大卷挂死」是历史归因，缺串口证据且与 12-07 TTL 实测（halt 在 preloader 阶段、早于 U-Boot）矛盾；32MiB 数字来自 issue #153 他人日志的内存布局推导，非本项目源码。瘦镜像 ≤28MiB 保留为风险规避纪律。详见 incident 文档 §三/§四 |
 | 官方链软恢复通道 | RESET 上电触发 TFTP recovery（内嵌 serverip=192.168.1.254 + bootfile 名，蓝灯）；`boot_tftp_forever` 无限兜底；**无 web recovery**（RESET 语义=触发 TFTP，非网页）。已实战验证 |
 | bl2/fip 写入边界 | 内核层 dts read-only 全灭 ✓（与 recovery 血统无关）；但 **官方 uboot env 内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` 等，`fw_setenv` 注入 bootcmd 可软触发）——12-05 已实战使用并直接导致挂死事件（TFTP + uboot 层 mtd 写入，哈希命中但冷启动挂死）。**教训：软通道写入后必须冷启动验证；bootloader 手术前必须有串口在位** |
-| 上一代失败件 | c091498 未能引导的根因与 run #11 相同（fip-fit 大卷挂死），非镜像内容问题 |
+| 上一代失败件 | c091498 与 run #11 同为大镜像在旧链下不生效，非镜像内容问题；机制未定案，不作为变砖根因 |
 
 ## 九、bootloader 恢复体系（FIT，摘要自本地刷机档案）
 

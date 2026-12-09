@@ -61,7 +61,7 @@ uboot 菜单直刷 sysupgrade = 无 rootfs_data overlay（无配置无网络，2
 
 ## 瘦镜像说明
 
-sysupgrade 只含官方默认包集 + LuCI + ddns/upnp（预算 ≈20MB，fip-fit 大卷安全线 ≤28MB）。
+sysupgrade 只含官方默认包集 + LuCI + ddns/upnp（预算 ≈20MB，≤28MB 为体积级联观测下的风险规避纪律，非精确技术边界）。
 **PassWall 供给分层（2026-12-08 晚二次审计定案）**：镜像只烤官方源没有、且
 luci-app-passwall 的 `LUCI_DEPENDS` 离不开的三件（chinadns-ng / dns2socks /
 tcping，`passwall_packages` 钉版 feed `1ad2270` 供料，~286KB）——运行时装机不再

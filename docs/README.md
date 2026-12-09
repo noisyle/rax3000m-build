@@ -10,7 +10,7 @@
 
 | 目标 | 落地实现 | 状态 |
 |---|---|---|
-| 现役 uboot（fip-fit，drive.wrt.moe 2025-02-08 构建）可刷入 | 瘦镜像 ≤28MiB 铁律（fip-fit 大卷挂死实证域），`build.yml` 体积门禁站岗 | ✅ **run#19 实机实证**（12.50 MiB，2026-12-08 刷入成功） |
+| 现役 uboot（fip-fit，drive.wrt.moe 2025-02-08 构建）可刷入 | 瘦镜像 ≤28MiB 纪律（体积级联观测下的风险规避，非精确技术边界），`build.yml` 体积门禁站岗；BL2 保持官方 ddr4 `50aa4a8c` | ✅ **run#19 实机实证**（12.50 MiB，2026-12-08 刷入成功） |
 | 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 构建链路 2026-12-08 撤出，先跑通基础镜像、缩短构建耗时 | ✅ 已实现（run#19 实机验收） |
 | 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（无 libopenssl 时 vacuously true） | ✅ **run#19 实机验收**（flow 双 1 + steering + nft flowtable + chrony/TUNA 换源） |
 | 最终可运行科学上网 | run#19 实机运行时装回 **PassWall 26.12.1 + sing-box 1.14.8** 并通过金标准验收（代理/直连出口 IP 双对比 + google 204，2026-12-08）；run#20 起只烤 app 清单缺口三件（chinadns-ng/dns2socks/tcping，passwall_packages 钉版 feed 供料），geo/ipt2socks/app/核心运行时（配方与四坑见 `rax3000m-proxy-integration.md` §七）；**2026-12-09 实机复核七项全通过**（无 geo/ipt2socks 冷启动代理正常、geo 官方源直装、规则更新链路、App Update 下载链路，见该文档 §七 实测表；另修正「geo 会被每日更新覆盖」的旧论据） | ✅ **2026-12-09 实机复核完成** |

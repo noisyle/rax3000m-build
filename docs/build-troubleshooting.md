@@ -180,7 +180,7 @@ src-git <feed> <url>^<完整sha>
 | `# CONFIG_OPENSSL_ENGINE is not set` / `CONFIG_OPENSSL_WITH_DEPRECATED=y` | MTK /dev/crypto 规避 + 兼容垫——**仅当 libopenssl 入选时校验**（当前基础镜像 SKIP） |
 
 另有体积门禁：sysupgrade >28MB 警告、>29MB 失败；recovery >24MB 警告、>30MB 失败。
-依据是 fip-fit 大卷挂死实证域（22.56/28.25MiB 安全，48/65MB 挂死）。
+依据是体积级联观测（22.56/28.25MiB 正常，48/65MB 在旧链下异常）下的风险规避纪律，不是已证实的精确技术边界；32MiB 数字来自 bl-mt798x issue #153 他人串口日志的内存布局推导。详见 `incident-20261205-fipfit-brick.md` §三/§四。
 
 ## 6. 2026-12-08 变更记录（基础镜像优先）
 

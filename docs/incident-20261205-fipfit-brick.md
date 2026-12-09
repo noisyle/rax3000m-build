@@ -10,22 +10,22 @@
 |---|---|
 | 设备 | CMCC RAX3000M NAND 版（MT7981A / SPI-NAND W25N01GV 128MB / DDR4 / RAM 512MB） |
 | 故障日期 | 2026-12-05 |
-| 触发动作 | 执行用户既定优先级第 1 步「刷回旧 web uboot（fip-fit）」：官方链下 fw_setenv 注入 bootcmd，TFTP 写入 stock BL2 + fip-fit，随后冷启动 |
+| 触发动作 | 执行用户既定优先级第 1 步「刷回旧 web uboot（fip-fit）」：官方链下 fw_setenv 注入 bootcmd，TFTP 写入 fip-fit + stock BL2——在役的官方 ddr4 preloader `50aa4a8c` 被换成 stock 出厂件 `b7e19b2c`，两颗引导件同时更换，随后冷启动 |
 | 故障期状态（2026-12-05） | **挂死**：LED 不亮、无 DHCP、192.168.1.1/10.1 ARP 全静默、failsafe webui 两轮探测无响应 |
 | 影响范围 | 仅 RAX3000M 本机；K2P 主路由与家庭网络零感知 |
 | 恢复路径 | TTL 诊断 + mtk_uartboot 注入 + mzwrt Flash-NAND 两段式重装（见结案章节），SOP8 编程器未动用 |
-| 档案状态 | **已结案（2026-12-07）**：现役 = 官方 ddr4 preloader + fip-fit，冷启动 ×3 通过；根因定案与复盘见文末「结案」章节 |
+| 档案状态 | **已结案（2026-12-07）**：现役 = 官方 ddr4 preloader + fip-fit，冷启动 ×3 通过；根因定案与复盘见文末「结案」章节与 §三 |
 
 ## 一、故障摘要
 
-一句话：**数据层写入完美（哈希双向精确命中），但被「软重启引导成功」假象误导，新引导链（stock BL2 + fip-fit）从未经过真实验证即交付出厂；冷启动首跑在读 65MB fit 卷时挂死，且 failsafe webui 同样未存活——在没有串口的条件下进行了 bootloader 手术，最终失去一切软恢复通道。**
+一句话：**刷入大镜像本身没有变砖——run#11（65MB fit 卷）在官方链（preloader `50aa4a8c` + FIP `a519e353`）下稳定运行。变砖发生在随后"刷回 web uboot"的引导链手术：两颗引导件同时被换（官方 ddr4 preloader → stock 出厂件 `b7e19b2c`，官方 FIP → fip-fit `2821db8d`），而这次新链从未真正运行过——软重启的"成功"由官方 uboot 的 RAM 实例完成；冷启动首跑在 preloader 加载 FIP 阶段 `System halt!`（TTL 实测 §三），早于 U-Boot，整机静默。在没有串口的条件下做 bootloader 手术，最终失去一切软恢复通道。**
 
 NAND 三层现状（回读哈希实证）：
 
 | 层 | 内容 | 哈希前缀 | 状态 |
 |---|---|---|---|
-| bl2 | 出厂 stock preloader（2024-01 全片备份头部） | `b7e19b2c` | 完好（本次写回的原样出厂件） |
-| fip | fip-fit（bl-mt798x 2023-09 构建，web uboot） | `2821db8d` | **挂死元凶（高概率）** |
+| bl2 | 出厂 stock preloader（2024-01 全片备份头部） | `b7e19b2c` | 完好；但**替换掉了在役且已验证的官方 ddr4 preloader `50aa4a8c`** |
+| fip | fip-fit（bl-mt798x 2025-02-08 构建，含 mainline FIT #80，web uboot） | `2821db8d` | 数据层完好；12-07 换回官方 ddr4 preloader 后同颗 fip-fit 冷启动 ×3 通过 |
 | ubi | run #11 sysupgrade.itb（65MB fit 卷） | `496212bf` | 数据层完好 |
 
 软通道状态：webui/failsafe ✗、SSH ✗、官方 uboot（已被替换）✗、系统内 mtd ✗、RESET→TFTP 语义 ✗（fip-fit 的 RESET 语义是 webui 非 TFTP）。
@@ -34,37 +34,49 @@ NAND 三层现状（回读哈希实证）：
 
 | # | 时点 | 事件 | 证据/备注 |
 |---|---|---|---|
-| T0 | 12-04～12-05 午前 | 官方三件套（preloader `50aa4a8c` + FIP `a519e353`）+ run#11 稳定运行于二级路由调试态；PassWall 出口金标准通过 | 铺垫态，一切正常 |
+| T0 | 12-04～12-05 午前 | 官方三件套（preloader `50aa4a8c` + FIP `a519e353`）+ run#11 稳定运行于二级路由调试态；PassWall 出口金标准通过 | 铺垫态，一切正常；65MB 大镜像在官方链上无引导问题 |
+| T0.5 | 12-04～12-05 午前之前 | 自编 c091498 / run#11 大镜像在旧链下刷入未生效 → 怀疑 bootloader 不匹配 → 换装官方 ddr4 链后 run#11 上线 | 「大镜像不生效」是先发问题，也是换链的动因；其失败链未留存串口证据 |
 | T1 | 12-05 午后 | 用户定优先级：刷回 web uboot > 瘦固件 > …；发现官方 uboot env **内嵌 bl2/fip 写入器**（`boot_tftp_write_fip` / `boot_tftp_write_bl2`，尾部自动 `reset_factory` 防循环）→ `fw_setenv` 注入 `bootcmd=run boot_tftp_write_fip ; run boot_tftp_write_bl2 ; run boot_ubi` | 武器化官方 env，免串口免交互 |
 | T2 | 12-05 | 第一次 reboot：TFTP 零请求——PC 网线在 K2P，而 **uboot TFTP 只绑 LAN 口**。安全短路生效（未写分区、env 注入保留），设备回到 run#11 | 塞翁失马：短路保住了后续重试机会 |
-| T3 | 12-05 | PC 网线换回 RAX LAN + 补 1.254 → 第二次 reboot：fip-fit 251,452B（4.1s）+ stock BL2 230,232B（0.1s）两次 TFTP 交付；uboot 执行 mtd erase/write | tftpd 日志 |
+| T3 | 12-05 | PC 网线换回 RAX LAN + 补 1.254 → 第二次 reboot：fip-fit 251,452B（4.1s）+ stock BL2 230,232B（0.1s）两次 TFTP 交付；uboot 执行 mtd erase/write。**两颗引导件同时更换**：在役已验证的官方 ddr4 preloader `50aa4a8c` 被 stock 出厂件 `b7e19b2c` 取代 | tftpd 日志；这是本次事故的关键变量 |
 | T4 | 12-05 | SSH 回读 bl2/fip 分区：哈希**双向精确命中**（`b7e19b2c` / `2821db8d`）；设备随后「正常」引导 run#11（DHCP/SSH/PassWall 全活）——该引导由官方 uboot 的 RAM 实例执行，新链并未运行（见 T6） | 哈希命中只证明数据层无损 |
-| T5 | 12-05 | 用户断电 → 通电（fip-fit + stock BL2 首次真实运行）：**灯不亮、无 DHCP** | 冷启动 = 新链首跑 |
+| T5 | 12-05 | 用户断电 → 通电（fip-fit + stock BL2 首次真实运行）：**灯不亮、无 DHCP** | 冷启动 = 新链首跑；12-07 TTL 实测此状态为 preloader 阶段 `System halt!`，早于 U-Boot |
 | T6 | 12-05 | T4 的「成功」是**官方 uboot 的 RAM 实例**执行完写入后顺手 `run boot_ubi`——走的仍是旧链，新链从未被执行过 | 核心教训来源 |
-| T7 | 12-05 | 两轮 failsafe 探测（断电→RESET 按住 20-30s 上电→持续探 192.168.1.1 ARP+TCP80，各 ~2 分钟）：**全静默**。fip-fit webui 亦未存活 | 挂点早于 failsafe 检测或 failsafe 路径本身挂 |
+| T7 | 12-05 | 两轮 failsafe 探测（断电→RESET 按住 20-30s 上电→持续探 192.168.1.1 ARP+TCP80，各 ~2 分钟）：**全静默**。fip-fit webui 亦未存活 | 与 halt 早于 U-Boot 一致：webui/failsafe 根本没机会运行 |
 | T8 | 12-05 | 救援决策：CH341A 二合一（TTL 首选 + SOP8 兜底）；tftp-root 重排（官方 FIP 上位官方命名，fip-fit 改名隐退防误刷）；TTL runbook 建立 | 本文第六节 |
 
-## 三、根因分析（三层洋葱）
+## 三、根因分析
 
-### L1 直接触发
-fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层静默挂）。旁证：
-- 历史 mzwrt 时代同链引导 22.56/28.25 MiB 正常、48.37 MiB initramfs 全量加载截断（红灯循环）——大卷处理缺陷有前科
-- 冷启动连 failsafe webui 都不活：若挂点仅在「读 production 卷」，failsafe 检测通常先于 bootcmd……两轮 RESET 探测静默说明挂点更早，或该构建的 failsafe 路径本身有恙
+### L1 直接触发：BL2 替换后引导链在 preloader 阶段 halt
 
-### L2 软重启验证假象（本次事故的直接放大器）
-**软重启验证假象**：分区写入时官方 uboot 的 RAM 实例仍在运行，写入完成后它顺手执行的 `boot_ubi` 引导的是旧链（官方 uboot 引导 run#11 本就无任何障碍）。因此：
+12-05 同时更换了 BL2 与 FIP。12-07 TTL 串口给出唯一直接观测：preloader 码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——挂在 BL2 加载 FIP 阶段，**早于 U-Boot**（runbook §四 M2.5）。因此 U-Boot 层的读卷代码根本还没运行。
+
+对照实证锁定变量为 BL2：12-07 救援后恢复为**官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit `2821db8d`**，冷启动 ×3 通过。同一颗 fip-fit 在两种 BL2 下一个 halt、一个正常，排除 fip-fit 本身为挂死元凶；stock 出厂 BL2 `b7e19b2c` 与 fip-fit 的组合（以及 stock preloader 冷态 DDR 训练温度敏感）是直接故障点。
+
+「官方 uboot 的 mtd erase/write 写 bl-mt798x 引导件」也在此列：字节哈希精确命中 ≠ 物理布局语义一致；本次 bl2 只写了 230,232B 切片、分区尾部约 8KB 非 FF 数据未覆盖（教训 §七.7）。
+
+### L2 软重启验证假象（放大器）
+分区写入时官方 uboot 的 RAM 实例仍在运行，写入完成后它顺手执行的 `boot_ubi` 引导的是旧链（官方 uboot 引导 run#11 本就无任何障碍）。因此：
 - 「引导成功」不代表新链可用
 - 「哈希回读命中」只证明数据层无损，不证明可引导性
 - 两个「成功信号」叠加，产生了错误的信心
 
-### L3 结构性盲区（根）
-**没有串口就做引导链手术**。新链首跑不可观测、不可干预、失败不可诊断；TFTP 交付到 mtd 写入窗口仅 ~5 秒，写入后唯一验证手段是冷启动——一锤子买卖。12-04 切官方链同样属于盲换，只是官方链恰好能引导 65MB 卷（运气好而非方法对）。
+### L3 触发动因：大镜像在旧链下不生效
+先发事件是 c091498 / run#11 大镜像在旧链下刷入未生效（T0.5），当时归因于 bootloader 不匹配，才引出换链手术。65MB 镜像本身不是 brick 原因：它在官方链上完整引导、DHCP/SSH/PassWall 全活。此前的「fip-fit 读大卷挂死」判断缺少串口证据，且与 L1 的 halt 阶段矛盾——大卷现象的记录见 §四，不再作为本事故根因。
 
-## 四、fip-fit 读卷结论
+### L4 结构性盲区（根）
+**没有串口就做引导链手术**。新链首跑不可观测、不可干预、失败不可诊断；TFTP 交付到 mtd 写入窗口仅 ~5 秒，写入后唯一验证手段是冷启动——一锤子买卖。
 
-**大卷挂死**：65MB fitblk 卷读取挂死（本事故触发点）；48MB initramfs 全量加载截断；≤28MB 安全（22.56/28.25 MiB 实证）。官方链 `ubi read` 读整卷无限制。
+## 四、体积级联观测与证据等级
 
-工程含义：瘦镜像 <28MB 方向成立；fip-fit 的 web 刷写路径（initramfs 全量加载）同样受限；fip-fit 回归的先决条件 = 在役卷 ≤28MB。
+实测记录（保留为现象，非根因）：22.56 MiB（mzwrt 24.10 recovery）✓ / 28.25 MiB（mzwrt 25.12 sysupgrade）✓ / 48.37 MiB（自编 recovery）内核起但 init 死循环（红灯闪）/ 65 MB（run #11、c091498）在旧链下未生效；官方链 `ubi read` 读整卷无此问题。
+
+关于「32MiB 上限」的证据来源与等级：
+- 该数字来自 bl-mt798x issue #153 **他人设备**的串口日志：FIT 加载点 `0x460000cc`、kernel 解压目标 `0x48000000`、34.5 MiB initrd 从 `0x4641b098` 起越过解压区 → `ERROR: new format image overwritten`。差值 `0x2000000` = 32MiB 是内存布局常量推导，**不是分析本项目源码得出**，也未标定为精确阈值。
+- 报告者注明「20241115 老版无此问题」，方向与「老版 fip-fit 缺 FIT 支持导致大卷挂死」相反；现役 fip-fit 构建日期为 2025-02-08（晚于 #80 的 2024-09 合并），故该归因不成立。
+- issue #153 场景为 initramfs 全量加载溢出，与本项目 fitblk 卷读取是两条路径，不能直接外推。
+
+工程含义：瘦镜像 ≤28MiB 作为**风险规避纪律**保留（run#19/#21 实机验证），不再解释为「fip-fit 大卷挂死」的硬性技术边界。CI 的 28/29MB 门禁为保守余量策略。
 
 ## 五、影响评估
 
@@ -79,8 +91,9 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 ## 六、恢复方案
 
 **首选：TTL 串口**（runbook：`ch341a-ttl-rescue-runbook-20261205.md`）
-- CH341A UART 模式，115200 8N1，uboot CLI 窗口 → TFTP 拉官方 FIP（`a519e353`，1,062,988B）→ `mtd erase fip && mtd write fip $loadaddr $filesize` → 拔电冷启动
-- **只写 fip，bl2 全程不碰**（出厂原样）→ 无论写成什么样串口可无限重来，无砖死风险
+- CH341A UART 模式，115200 8N1，先读串口确认挂点（实际为 preloader 阶段 `System halt!`，CLI 不可达）→ `mtk_uartboot` 注入 BROM 建立通道 → RESET 键进 bootmenu
+- 实际有效路径：Flash-NAND 两段式重装 preloader（官方 ddr4 `50aa4a8c`）+ fip-fit（`2821db8d`）+ recovery → recovery 内刷 sysupgrade → 冷启动 ×3
+- **保持官方 ddr4 preloader，不再用 stock 出厂 BL2**——这是本次事故的关键变量
 - 串口输出同时完成 L1 挂点定位（诊断价值独立于救援成败）
 
 **兜底：SOP8 编程器**（CH341A 夹具 + NeoProgrammer，W25N01GV 裸 page 读写）
@@ -88,7 +101,7 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 
 **恢复后验证门**：冷启动 LED 正常时序 → PC（RAX LAN）拿 3.x DHCP → SSH 进 run#11 → PassWall 出口金标准（代理出口 ≠ 直连出口）。
 
-**防复发（Phase 2 铁律）**：在役卷 ≤28MB（run #12 瘦镜像）之后，fip-fit 才允许回归；任何 bootloader 写入的前置条件 = 串口已在位并验证过输出。
+**防复发（Phase 2 铁律）**：保持官方 ddr4 preloader `50aa4a8c`，它与 fip-fit 的配对已冷启动 ×3 实证；BL2 更换须视为独立高风险动作，即便字节哈希命中也要冷启动验证。任何 bootloader 写入的前置条件 = 串口已在位并验证过输出。瘦镜像 ≤28MiB 作为风险规避纪律继续执行。
 
 ## 七、教训清单（泛化）
 
@@ -100,6 +113,7 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 6. **Windows 网络运维坑**：`netsh set address static` 锁死 DHCP 模式；secondary IP 随接口 down/接口事件蒸发，每次用前必查。
 7. **bl2 分区尾部**：出厂 bl2 数据比 OpenWrt 官方切片长（230,232B 之后仍有 ~8KB 非 FF 数据）；写 bl2 应写分区全量或先确认尾部语义。
 8. **固件备份窗口**：「现役态重备份全片」在待办里躺了一天，没能赶在挂死前完成——备份窗口不等人（所幸 2024-01 全片备份兜住了最坏情况）。
+9. **BL2 是独立变量**：换 FIP 时不要顺手换 BL2。字节哈希双向命中只证明写入无损，不证明这对 BL2/FIP 组合可引导；BL2 一旦更换，必须先有串口再冷启动验证。
 
 ## 八、资产快照（本档案时点）
 
@@ -129,6 +143,10 @@ fip-fit（bl-mt798x 2023-09）引导路径读 65MB fitblk 卷挂死（uboot 层�
 
 本故障闭环：mtk_uartboot 注入（BROM 免 strap）→ RESET 按钮 bootmenu 入口 → mzwrt 官方 Flash-NAND 两段式安装（preloader + fip-fit + recovery → recovery 内刷 sysupgrade），冷启动 x3 复验通过，设备恢复 mzwrt 稳态（LAN 192.168.10.1）。
 
-根因定案：T0 halt = stock preloader DDR 训练冷态敏感（非数据层）；「直刷 sysupgrade 无配置」= uboot 菜单直刷绕过了 recovery→sysupgrade 两段式导致无 rootfs_data overlay。
+根因定案：12-05 变砖 = 引导链手术同时更换 BL2 与 FIP，stock 出厂 BL2 `b7e19b2c` 与 fip-fit 组合在 preloader 阶段 `System halt!`（TTL 实测，早于 U-Boot）；对照 = 换回官方 ddr4 preloader `50aa4a8c` + 同一颗 fip-fit，冷启动 ×3 通过。救援中出现的间歇性 T0 halt 与 stock preloader DDR 训练冷态/温度敏感一致，属同一 BL2 变量的另一表现。65MB 大镜像本身无引导问题（官方链实跑通过），不是变砖原因。
+
+「直刷 sysupgrade 无配置」= uboot 菜单直刷绕过了 recovery→sysupgrade 两段式导致无 rootfs_data overlay。
+
+瘦镜像 ≤28MiB 保留为风险规避纪律（run#19/#21 实机验证）：体积级联现象真实存在，但其「fip-fit 读大卷挂死」的机制归因缺少串口证据、与 L1 矛盾，且 32MiB 数字来自 issue #153 他人日志的内存布局推导而非本项目源码；现役 fip-fit 为 2025-02-08 构建、晚于 #80，原「老版缺 FIT 支持」解释不成立。
 
 完整时间线、踩坑实录、弹药清单见 ch341a-ttl-rescue-runbook-20261205.md §十一 与 download/tftp-root/README.md。

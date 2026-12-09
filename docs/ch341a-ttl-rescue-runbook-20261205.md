@@ -9,16 +9,16 @@
 
 | 分区 | 在役内容 | 哈希 | 判定 |
 |---|---|---|---|
-| bl2 | 出厂 stock preloader | `b7e19b2c…` | ✓ 完好，**不碰** |
-| fip | fip-fit（bl-mt798x 2023-09） | `2821db8d…` | ✗ 挂死元凶，**要换** |
+| bl2 | 出厂 stock preloader（替换掉在役的官方 ddr4 `50aa4a8c`） | `b7e19b2c…` | **本次事故关键变量：需换回官方 ddr4 preloader** |
+| fip | fip-fit（bl-mt798x 2025-02-08 构建，含 mainline FIT #80） | `2821db8d…` | 数据层完好；12-07 换回官方 ddr4 preloader 后同颗 fip-fit 冷启动 ×3 通过 |
 | ubi | run#11 sysupgrade（65MB fit 卷） | — | ✓ 数据层完好 |
 
-**救援动作 = 仅重写 fip 分区为官方 OpenWrt FIP（`a519e353…`）**。
+**根因定位**：12-07 TTL 实测挂点在 preloader 阶段 `System halt!`（§四 M2.5），早于 U-Boot 读卷代码。对照 = 官方 ddr4 preloader `50aa4a8c` + fip-fit `2821db8d` 冷启动 ×3 通过。故救援目标是恢复这条已验证配对，不是更换 fip 本身。
 
-- 目标链 `stock BL2 + 官方 FIP` = 12-04～12-05 实测成功引导 65MB run#11 的已验证组合
-- 官方链 `ubi read` 读整卷无大卷 bug，run#11 可直接复活
-- **安全性论证**：bl2 从不被触碰（出厂原样）→ 无论 fip 写成什么，串口会话都可重进重来；TTL 可用后 fip 分区成为「可无限次重写」的资源，**不存在砖死风险**
-- uboot CLI 写 fip 走 mtd 分区层（含 BMT 坏块管理），完全绕开挂死的「读 65MB fit 卷」路径
+- 目标链 `官方 ddr4 preloader 50aa4a8c + fip-fit 2821db8d` = 12-07 实测冷启动 ×3 通过的组合
+- 官方 ddr4 preloader 与两颗 FIP（官方 `a519e353` / fip-fit `2821db8d`）分别实证过，均无需更换 BL2
+- **安全性论证**：串口可用后 bootloader 分区可反复重写，无砖死风险；但必须冷启动验证，软重启无证明力
+- 65MB 大镜像不是砖因：官方链 `ubi read` 读整卷完整引导成功
 
 ## 二、接线（先断电，后接线）
 
@@ -51,10 +51,10 @@
 |---|---|---|
 | M1 | 出现输出（哪怕是乱码或 `F0: xxxx` 类代码） | 接线通 ✓ |
 | M2 | preloader/DRAM 训练输出（`F0:/F1:/K0:` 之类代码行） | BL2 活 ✓（出厂件正常） |
-| M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。含义：①接线通 ✓ ②BL2 活 ✓ ③**fip-fit 在 preloader 裸读路径下不可用**（与 12-05 T4 的 SSH 读回哈希命中互补——BMT 路径读得到、裸读读不到，IR §三 L1 的 BMT 嫌疑层实锤现场）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 §十 SOP8 Step B 或 mtk_uartboot 注入 |
+| M2.5 | **2026-12-07 实测新增**：preloader 阶段码块（`F0: 102B / FA / F9 / V0 / 00-02 / BP / EC / T0`）打印完整后 **`System halt!`**——halt 在 BL2 加载 fip 阶段，**早于 U-Boot**。同款日志见 bl-mt798x issue #90（CMCC XR30）：preloader 读 NAND 下一级失败 → halt。含义：①接线通 ✓ ②BL2 活 ✓ ③**stock BL2 `b7e19b2c` + fip-fit 的配对在裸读路径下失败**（对照 = 官方 ddr4 preloader `50aa4a8c` + 同颗 fip-fit 冷启动 ×3 通过）④**TTL-CLI 路线（§五）当前不可达**（没有 uboot 可进）→ 走 mtk_uartboot 注入（实际有效路径，§十一）|
 | M3 | `U-Boot 2022.10 ...` banner | fip-fit 活 ✓ |
 | M4 | `Hit any key to stop autoboot: 3` / bootmenu 倒计时 | **按住 Enter 狂敲** → 进 CLI 或 bootmenu |
-| M5 | 倒计时错过 → autoboot 继续 → **中途永久静默**（读 65MB fit 卷挂死） | 挂点实锤 |
+| M5 | 倒计时错过 → autoboot 继续 → **中途永久静默**（潜在的大卷加载问题） | 仅适用于 BL2/FIP 已正常引导的场景；本次 12-05 挂死在 M2.5 更早阶段，不走此路径 |
 
 **无任何输出**：对调 TX/RX 重试 → 检查 GND/COM 号/波特率 → 仍无 = BL2 层挂死（TTL 不可救）→ 转 SOP8 兜底。
 
@@ -122,10 +122,10 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 
 1. run #12 瘦固件构建（<28MB，findings §四/§六 清单）——**✅ 已构建并验收**（2026-12-05，CI run#12：sysupgrade.itb 12.25MiB，门禁 [28/29MB] 零警告；manifest 148 包红线全净；双镜像 + passwall-apk 已入库，见 §七）
 2. 瘦镜像刷入（经 run#11 sysupgrade 或 TFTP recovery）
-3. **瘦卷到位后**才把 fip 换回 fip-fit 家族（≤28MB 卷读取已实证安全）——两种选择：
-   a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套 + **大卷挂死疑似已修**（离线证据：FIT 命令集齐全；实测定论需 TTL/刷写后观察）；bl2+fip **必须成对刷**（NMBM/fixed-parts 配套，仅限自构建 master 这一对）
-   b. 旧 fip-fit（`mt7981-…fip-fit.bin`）：保守选项，无修复
-   刷写通道：TTL `mtkupgrade bl2/fip` 或官方链软通道（fw_setenv 注入 + **冷启动验证铁律**）
+3. **瘦卷到位后**才把 fip 换回 fip-fit 家族（≤28MB 风险规避纪律内）——两种选择：
+   a. **bl-mt798x master 自构建对**（tftp-root `mt7981_cmcc_rax3000m-{bl2,fip-fixed-parts}.bin`，2026-12-05 构建哈希见 §七）：U-Boot 2023.07 + mainline FIT（#80）+ webui 全套；大卷能力未实测；bl2+fip **必须成对刷**（NMBM/fixed-parts 配套，仅限自构建 master 这一对）
+   b. 现役 fip-fit（`mt7981-…fip-fit.bin`，2025-02-08 构建）+ 官方 ddr4 preloader `50aa4a8c`：保守选项，冷启动 ×3 实证通过
+   刷写通道：TTL `mtkupgrade bl2/fip` 或官方链软通道（fw_setenv 注入 + **冷启动验证铁律**）；**不要换 BL2 为 stock 出厂件**
 4. webui 刷写通道回归 → 后续迭代零引导风险
 
 ### Phase 2 附录：uboot 自构建流水线（2026-12-05 建成）
@@ -185,7 +185,7 @@ TFTP server：`node C:\Users\anyon\AppData\Local\Temp\opencode\tftpd.js`（绑 0
 | Step A 结果 | 结论 |
 |---|---|
 | bl2 区 [0,0x100000) 读出 = 备份切片 `b91e55d4…` | bl2 数据层清白（自出厂未变，与 12-05 SSH 回读 `b7e19b2c` 互证） |
-| fip 区前 251,452B = fip-fit 文件逐字节（尾部全 FF） | fip 写入完整 → 挂死是 fip-fit **语义 bug**（IR L1 实锤，非数据损坏） |
+| fip 区前 251,452B = fip-fit 文件逐字节（尾部全 FF） | fip 写入完整 → 挂点是 BL2/FIP 配对语义问题（M2.5 preloader 阶段 halt），非数据损坏 |
 | fip 区 ≠ fip-fit 文件 | 写入当时损坏 → 数据层实锤，Step B 即修 |
 | bl2 / factory 区与备份不符（意外） | 出厂数据损坏，直接跳 Step C |
 | fip 区 16 块（2MiB/128KiB）全部可读无坏块 | Step B 原址写安全的物理前提 |
@@ -217,7 +217,7 @@ CH341A 到货
 ├─ 找得到 UART 焊盘 → TTL 优先（§二~§六：先诊断挂点，再救）
 ├─ UART 焊盘找不到/不想焊 → SOP8 编程器 Step A（只读对账，兼诊断价值）
 │   ├─ fip 数据损坏 → Step B → run#11 复活 ✓
-│   ├─ fip 数据完好（语义 bug 实锤）→ Step B（写官方 FIP 换血）→ run#11 复活 ✓
+│   ├─ fip 数据完好（BL2/FIP 配对问题）→ Step B（写官方 FIP 换血）→ run#11 复活 ✓
 │   └─ Step B 后仍挂 → TTL 补接（挂点诊断）→ 仍无解 → Step C 全片 → 出厂系统
 │       └─ 出厂系统仍挂 → 硬件层，换板/示波器
 ```
