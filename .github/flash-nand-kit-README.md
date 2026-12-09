@@ -21,6 +21,21 @@
 ⚠️ **preloader DDR 变体铁律**：本机 NAND 版 = **DDR4**。kit 只装 ddr4 两件；
 ddr3 / emmc 变体留在构建 `bin/targets/` 里（未随 kit 发布）。刷错 DDR 变体不启动。
 
+## BL2 × FIP 配对（实证矩阵）
+
+kit 的官方 ddr4 preloader（`50aa4a8c`）是唯一被两颗 FIP 分别实证的 BL2：
+
+| BL2 | 官方 FIP `a519e353`（本 kit） | fip-fit `2821db8d`（现役） |
+|---|---|---|
+| 官方 ddr4 `50aa4a8c` | ✅ T0 稳定态：run#11 实跑，DDR4 512MB 物理验证 | ✅ 现役：12-07 冷启动 ×3，连续运行 |
+| 自构建 master `59414d69` | 未实测（无必要） | ❌ `System halt!`（M2.5：preloader 码块后 halt 于 BL2 加载 fip 阶段，早于 U-Boot） |
+
+- 判据是**分区布局语义**（NMBM/BMT 尾部表），不是项目血统——跨来源组合照样成立。
+- 自构建 master bl2 只配自家 `fip-fixed-parts`（`c30c0494`，fixed-parts 配套）；该对 12-07 已清场删除。
+- 实操：**两颗 FIP 都留在 `50aa4a8c`，不要换 BL2**。切官方 FIP 只换 FIP 本身，但会失去 webui；
+  绝不可用 `59414d69` 配现役 fip-fit（M2.5 实测 halt）。证据原文见
+  `docs/incident-20261205-fipfit-brick.md` §结案 与 `docs/ch341a-ttl-rescue-runbook-20261205.md` §四 M2.5 / §十一。
+
 ## 安装路径铁律（两段式）
 
 uboot 菜单直刷 sysupgrade = 无 rootfs_data overlay（无配置无网络，2026-12-05 救援实证）。
