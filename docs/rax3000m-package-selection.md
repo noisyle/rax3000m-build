@@ -40,12 +40,21 @@ CONFIG_PACKAGE_apk-mbedtls=y
 > 连带 ip-tiny→ip-full 反转（app `LUCI_DEPENDS` 含 `+ip-full`，world 冲突）；
 > INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y 会 select 官方核心
 > 包拖 kmod-inet-diag 死路）。geo/核心仍运行时（软件页 / App Update 页可装）。
+> **2026-12-10 晚定稿（run#23 实机）**：核心方向 sing-box → **xray**——sing-box
+> App Update 在本机结构性死路（api.lua to_move 裸 df pre-check：87MB 二进制 >
+> overlay 卷 df 上限 ~80M，永不通过；UBIFS 压缩实际可装但检查不认，机制详见
+> proxy-integration §七勘误段）；xray 25MB zip 必过 + **unzip 烤入**（api.lua 解
+> zip 唯一工具，busybox 无 applet，官方 feed ~170KB）→ App Update 全页面实证。
+> 阴性依赖审计同步定稿：openssl-util/geoview/haproxy/bash 均不烤（触发面默认关
+> 或失败路径自带指引）。核心选择机制：节点 `type` 字段绑核心，订阅 vless 默认链
+> xray 优先（subscribe.lua），重拉订阅自动翻转。
 
 | 包 | 作用 | 备注 |
 |---|---|---|
 | `luci-app-passwall` | 代理主程序 / LuCI | 2026-12-10 起烤入（passwall_luci 钉版 feed）；旧 `xiaorouji` 主源已删除，现役供体 = `Openwrt-Passwall/openwrt-passwall` |
 | `luci-i18n-passwall-zh-cn` | app 中文界面 | 随 app 烤入（同第三方签名，页面同样拒装） |
-| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；不烤（官方包 kmod-inet-diag 死路），核心走 App Update 页 |
+| `xray-core` | 代理内核 | `passwall_packages` 在 `feeds.conf.default` 末尾**不覆盖**官方同名包（见 §七）；不烤（官方包 kmod-inet-diag 死路），核心走 App Update 页。**2026-12-10 晚起为现役核心**（26.11.9 App Update 全页面实机验证；sing-box 降级为「hysteria2/tuic 节点才需要、scp 手动装」——见上注）。另注：烤入清单新增 `unzip`（App Update 解 xray zip 的阴性依赖，见 §三 unzip 行） |
+| `unzip` | zip 解包（PassWall App Update 依赖） | **2026-12-10 晚起烤入（阴性依赖审计唯一烤入项）**：api.lua 对 zip 后缀写死 `tools_name="unzip"` + `command -v unzip` 硬探测，无 fallback（7z/bsdtar/python-zipfile 均不被识别），busybox 无 unzip applet；xray 官方 release 全是 zip → 不烤则核心页面化渠道死。官方 feed unzip 6.0-r9（~170KB，官方签名）。审计其余候选均不烤：openssl-util（节点编辑页手动抓 TLS 指纹用——失败时前端 alert 自带「Requires OpenSSL」指引非静默，订阅路径不触达，闭包 ~1.9MB 含 libopenssl3 首次引入 OpenSSL 攻击面）；geoview/haproxy（功能开关默认关，enable_geoview/balancing_enable）；bash（全系统零调用点，1.6MB 闭包零收益） |
 | `v2ray-geoip` / `v2ray-geosite` | 分流数据（仅 `_shunt` 分流节点需要） | PassWall 的 LUCI_DEPENDS 不含；官方 feed 的 `net/v2ray-geodata` 提供两包，重刷后 LuCI 软件页直接可装（官方签名页面可装性 12-09/12-10 实测），不烤入（静态快照会过时） |
 | `dnsmasq-full` | DNS + nftset | 与 `dnsmasq` 都 PROVIDES dnsmasq；显式勾 full 让 defconfig 自动取消默认 |
 | `smartdns` | 可选 DNS 加速 | 同名包实装**官方 46.1-r1**（c091498 manifest 实证）；PassWall `INCLUDE_SmartDNS` 组件亦会带入，显式勾仅作保险 |

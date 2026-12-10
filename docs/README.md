@@ -27,6 +27,7 @@
 | [rax3000m-package-selection.md](rax3000m-package-selection.md) | **包选择解读**：PassWall/xray、apk、geo、chrony、BBR/cake、LuCI 中文化、为什么不做 K2P 式精简 | 增删包 / 换 feed / 审计 .config |
 | [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：Flash-NAND kit 产物映射、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
 | [rax3000m-proxy-integration.md](rax3000m-proxy-integration.md) | **PassWall 代理集成**：供给三段演进、烤入/运行时分层、运行时安装配方与四坑、节点参数约定（section 类型 `nodes`）、金标准验证 | 装代理 / 配节点 / 排障 / 切换订阅 |
+| [rax3000m-go-live-runbook.md](rax3000m-go-live-runbook.md) | **主路由上线 Runbook**（2026-12-11 定稿，待执行）：烤入态基线、用户配置恢复清单（B 档）、主路由切换专项（C 档）、无线信道/加密定稿、UPnP+端口转发共存纪律、切换后验收、运维纪律（block umount 教训） | 上线主路由 / 重刷后恢复配置 / 无线调优 |
 
 ## 基线速览
 

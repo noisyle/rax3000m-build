@@ -39,9 +39,10 @@ PassWall 供给演进（实录见 §七）：
 | 烤入·底座 | dnsmasq-full（nftset）、kmod-nft-tproxy/-socket/-nat/-tun、kmod-tcp-bbr、kmod-nft-offload | 官方 feed |
 | 烤入·缺口小件 | chinadns-ng / dns2socks / tcping（合计 ~286KB） | `passwall_packages` 钉版 feed `1ad2270`（**官方 feed 无**；三件恰好 = `luci-app-passwall` 26.12.1 `LUCI_DEPENDS` 里官方源装不到的部分） |
 | **烤入·app + i18n（2026-12-10 反转）** | luci-app-passwall + luci-i18n-passwall-zh-cn | `passwall_luci` 钉版 feed `7b42a315`（= tag `26.12.1-1`，与 12-09 实机运行时装机同版）。动机：LuCI 软件页对第三方签名 apk 实测拒装（`UNTRUSTED signature`，`package-manager.js` 无 `--allow-untrusted` 开关），app 是重刷恢复路径唯一无法页面化的步骤；INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包拖 kmod-inet-diag 死路）；连带 ip-tiny→ip-full 反转（`LUCI_DEPENDS` 含 `+ip-full`） |
+| **烤入·unzip（2026-12-10 晚定稿）** | unzip 6.0-r9（~170KB） | 官方 feed。**App Update 解包的阴性依赖**：api.lua 对 zip 后缀写死 `tools_name="unzip"` + `command -v unzip` 硬探测（无 fallback 到 7z/bsdtar），busybox 无 unzip applet，xray 官方 release 全是 zip——不烤则 App Update 装 xray 直接死。阴性依赖全量审计（12-10 设备对表）仅此一项烤入：openssl-util（手动抓 TLS 指纹，失败时前端 alert 自带「Requires OpenSSL」指引，订阅路径不触达）、geoview/haproxy（功能开关默认关）、bash（零调用点）均不烤 |
 | 运行时·geo 数据（可选） | v2ray-geoip / v2ray-geosite（官方 feed 的 `net/v2ray-geodata` 提供） | 不烤入：`app.sh` 只对 `protocol=_shunt` 分流节点检查 geo；普通 VLESS 的 chnroute 走文本 IP 表；geo 自动更新默认关闭，烤入的快照会**静默过时**。重刷后 **LuCI 软件页直接装**（官方签名，页面可装性实测）或 `apk add v2ray-geoip v2ray-geosite`（2026-12-09 官方源直装实机验证） |
 | 烤入·预置 | `files/etc/uci-defaults/zz-rax3000m-passwall`：geo 更新源 jsdelivr 换源 + 每日 4:00 cron。**2026-12-10 起 app 烤入 → 首启时 passwall 配置已由 app 的 uci-defaults 生成 → 脚本 guard 通过自动生效**（首启即预置，无需手动补 §七 第 8 步）；rc.local 幂等护栏继续兜底 | 仓库 `files/` |
-| 运行时·核心 | sing-box 裸二进制（sagernet 官方 release arm64-musl；**重刷后走 App Update 页在线拉/升**，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀） | 运行时落 `/usr/bin/sing-box` |
+| 运行时·核心 | **xray 裸二进制（2026-12-10 晚定稿，run#23 实机全页面验证）**：App Update 页直下（XTLS/Xray-core，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀；zipped=zip → 依赖烤入的 unzip），26.11.9 arm64 二进制 32.9MB 实占 ~13M。**vless 订阅默认链 xray 优先**（subscribe.lua `DEFAULT_VLESS_TYPE`：has_xray→xray）——装好后重拉订阅，节点自动 type=Xray | 运行时落 `/usr/bin/xray` |
 | 烤入·其余 | chrony（TLS 时间前提，境内四源）、ca-bundle（严格证书校验）、BBR+fq_codel sysctl | 官方 feed / `files/` |
 
 **二次审计砍掉的两项（2026-12-08 晚，源码级依据）**：
@@ -54,9 +55,9 @@ PassWall 供给演进（实录见 §七）：
   select 不产生 feeds symlink**——ipt2socks 未列入 build.yml feeds install 时包
   元数据不存在，select 被**静默忽略**（config.buildinfo 无此行、镜像无此包、零
   报错零警告）→ **run#22 实际不含 ipt2socks**。build.yml 已补显式 install +
-  Verify 正检，run#23+ 生效；对现用路径无影响——透明代理由 sing-box 的
+  Verify 正检，run#23+ 生效；对现用路径无影响——透明代理由核心的
   REDIRECT/TPROXY 承担（run#21 实测无 ipt2socks 启动 PASS），仅 Socks 节点类型
-  理论需要。
+  理论需要。**run#23 manifest 复核：ipt2socks 1.1.4-r3 已在（203→204 唯一增量）。**
 - `v2ray-geoip` / `v2ray-geosite`（镜像 ~5.2MB：apk 4.53+0.68MB）：
   `app.sh` 只在 `protocol=_shunt` 分流节点分支检查 `geoip.dat`/`geosite.dat`；
   普通 VLESS 节点的 chnroute 分流来自文本 IP 表（`ispip.clang.cn` /
@@ -273,27 +274,61 @@ an8855-switch probe -110（良性启动噪音：实际交换芯片 MT7531 全口
 CPU 口 up，br-lan 流量正常；an8855 驱动探测本机不存在的芯片——TTL 日志落盘
 已移出待办，将来接串口时如方便再顺手观察）。**「断电冷启动确认」待办就此闭环。**
 
-**重刷后恢复路径（2026-12-10 更新：app 烤入反转后为全页面）**
+**重刷后恢复路径（2026-12-10 晚定稿：app + unzip 烤入，核心改 xray 后为真·全页面）**
 
 > 12-09 晚定案时 app 仍走运行时，当时的结论是「唯一必须 SSH 的一步」= 装 app+i18n
 > （第三方签名 apk，LuCI 软件页实测拒装：裸 `apk install` 报 `UNTRUSTED signature`，
 > `package-manager.js` 无 `--allow-untrusted` 开关；25.12 软件页 =
 > `luci-app-package-manager`）。**2026-12-10 据此反转供给形态：app + i18n 烤入固件**
-> （passwall_luci 钉版 feed，见 §二），该 SSH 步骤随之消失。以下为现役全页面路径：
+> （passwall_luci 钉版 feed，见 §二），该 SSH 步骤随之消失。
+> **2026-12-10 晚勘误（run#23 实机）：sing-box App Update 是结构性死路，核心改 xray。**
+> 机制：`api.lua` `to_move` 在装核心前用**裸 df 口径**比较 `/usr/bin` 所在 overlay
+> 的可用空间（`get_free_space` = `df -k`，行 1009/1546–1553）vs 解压后二进制体积
+> （`du -k`）——sing-box 87,025,256B 二进制 > 83.6M UBIFS 卷 df 可用上限（~80M，
+> 全新空机也一样），**pre-check 永不通过**；实际写入本可成功（UBIFS 透明压缩把
+> 87MB 压到 42.0M 实占，实机双次验证），但检查不给压缩记账。scp 手动装 sing-box
+> 路线验证可行后已删除（42.0M → 22.0M）。**xray 26.11.9 二进制 32.9MB（25MB zip
+> ≪ 80M）pre-check 必过** + 烤入 unzip 解 zip（api.lua 对 zip 写死 `command -v
+> unzip` 硬探测，busybox 无此 applet，无其他实现可替代——见 §二 unzip 行）→
+> App Update 页全页面成功实机验证。以下为现役全页面路径：
 
 1. geo 数据：LuCI 软件页搜 `v2ray-geoip` / `v2ray-geosite` 安装（官方源、官方签名）；
-2. sing-box：PassWall「App Update」页在线拉取（run#19 实测全链路通过）；
-3. 订阅/节点：PassWall 页导入（base64 原生支持），字段对齐 §三；
+2. **xray：PassWall「App Update」页在线拉取（run#23 实机全页面通过，26.11.9；
+   依赖烤入的 unzip——run#23 起烤入）**；
+3. 订阅/节点：PassWall 页导入（base64 原生支持），字段对齐 §三；**vless 订阅
+   默认链 xray 优先**（subscribe.lua `DEFAULT_VLESS_TYPE`），装好 xray 后重拉
+   订阅节点自动 type=Xray（12-10 实机：重拉后 7 节点全 Xray，主节点 Reality
+   透明代理 204 PASS，出口=节点 IP）；
 4. 规则自动更新：重刷后首启由 `zz-rax3000m-passwall` 自动预置（app 已烤入，guard
    通过），无需手动补；
 5. 若遇「规则插入 No such file or directory」（nft 链缺失，一次性中间态）：
    `passwall stop` → `nft flush table inet passwall` → `start` 即自愈
    （diag28 实证 109 规则自动到位）。
-- 顺序依赖：geo 不依赖 app；sing-box 的 App Update 页依赖 app 先装（烤入态已满足）。
+- 顺序依赖：geo 不依赖 app；xray 的 App Update 页依赖 app 先装（烤入态已满足）
+  **与 unzip 在位（烤入态已满足）**。
+- 唯一仍需 SSH 的场景：**sing-box 独占协议节点**（hysteria2/tuic 等，若订阅含
+  此类且要用）——scp 手动装 87MB 二进制（UBIFS 压缩后实占 42M，overlay 可容纳）；
+  纯 vless/vmess/ss/trojan 订阅用 xray 全页面覆盖。
 - 历史参考（app 仍运行时的旧路线，仅对 run#21 及以前的镜像有效）：上传两件 apk →
   `apk del ip-tiny` → `apk add --allow-untrusted /tmp/*.apk`；进阶思路 = 放
   PassWall 签名公钥进 `/etc/apk/keys/` 解除 UI 拒装，但放 key 也要 SSH，只省命令
   不省通道。
+
+### U 盘四环能力对表（2026-12-10 run#23 实机 + 阴性依赖审计同步）
+
+| 环节 | 现固件页面可达性 | 机制/缺口 |
+|---|---|---|
+| 识别 | ✅ | 烤入 USB 存储组全链路工作（12-10 实机：usb_storage+uas+nls 自动加载、`/dev/sda` 秒枚举、`block info` 可见） |
+| 分区 | ❌ | 无 fdisk/parted（busybox applet 也没有）；**整盘格式化可绕过分区**（12-10 实机路线） |
+| 格式化 | ❌（工具在、页面无入口） | `mkfs.ext4` 在（e2fsprogs 烤入）；mkfs.exfat/vfat/ntfs **未烤**（dosfstools/exfatprogs/ntfs-3g-utils 均未选）——但方案 B 下格式化在 PC 做，不构成缺口 |
+| 自动挂载 | ✅ | LuCI「系统→挂载点」页配置 `block Mount` 段（识别+挂载+开机自动挂全页面） |
+
+**建议路线（方案 B，零固件代价全页面）**：PC 上格式化（**exFAT 推荐**——Windows
+原生读写 + 内核 exfat 原生驱动在位（`/proc/filesystems` 实证 ext4/exfat/vfat/
+ntfs3 四种全注册）；NTFS3 亦可但 U 盘场景 exFAT 更轻）→ 设备挂载点页配置自动
+挂载。新盘要在设备端格 → SSH 一行 `mkfs.ext4 -L USB /dev/sda`（12-10 实机：
+整盘 ext4 + fsck clean + 卸载重挂 md5 roundtrip PASS + 1GiB 压测）。为分区/
+格式化页面化引入 luci-app-diskman（第三方 feed）或 fdisk 不值——低频操作。
 
 ## 八、合规
 

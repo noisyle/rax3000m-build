@@ -134,6 +134,8 @@ jobs:
           echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
           echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
           ./scripts/feeds update passwall_packages passwall_luci
+          # unzip 为官方 feed 包（非 passwall feed），随官方 install -a 建链；
+          # 烤入动机与阴性依赖审计见 .config unzip 段（App Update 解 xray zip 唯一依赖）
           ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Apply config (repo root .config)
@@ -314,11 +316,17 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-usb-storage=y' .config \
             || { echo '::error::kmod-usb-storage 丢失：USB 存储驱动无法运行时装（官方 feed 无 kmod + ABI 失配），烤入是唯一路径'; exit 1; }
           echo 'OK: kmod-usb-storage（USB 存储烤入锚）'
+          # 2026-12-10 晚增补：unzip 烤入锚——PassWall App Update 解 xray zip 的
+          #   唯一解包工具（api.lua 写死 `command -v unzip`，无 fallback；busybox
+          #   无此 applet）。官方 feed 包，阴性依赖审计唯一烤入项（.config unzip 段）
+          grep -q '^CONFIG_PACKAGE_unzip=y' .config \
+            || { echo '::error::unzip 丢失：App Update 页解 xray zip 唯一工具（api.lua 硬探测无 fallback），缺它则核心页面化渠道死'; exit 1; }
+          echo 'OK: unzip（App Update 解包锚）'
           # 负向门禁：geo 数据与核心永远不烤（页面可装 / 死路）
           grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
             && { echo '::error::geo 数据被烤入：烤入的是会静默过时的静态快照（geo 自动更新默认关闭），白占 ~5.2MB，且给 CI 增加 v2fly release 下载依赖；重刷后 LuCI 软件页官方源直装已实测'; exit 1; } || true
           grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
-            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 PassWall App Update 页（重刷后页面可装，run#19 全链路实测）'; exit 1; } || true
+            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 PassWall App Update 页（xray 26.11.9 已全页面实证，run#23 实机）'; exit 1; } || true
           echo 'OK: geo/核心未烤入（软件页 / App Update 页渠道）'
           # 2026-12-08 run#17 教训：上游 openssl/Config.in 整体包在
           #   `if PACKAGE_libopenssl`（第 1 行）… `endif`（第 310 行）内。

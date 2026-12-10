@@ -73,12 +73,18 @@ chinadns-ng / dns2socks / tcping（`passwall_packages` 钉版 `1ad2270`，~286KB
 `package-manager.js` 无 `--allow-untrusted` 开关），app 是重刷恢复路径上唯一
 无法页面化的步骤。INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y
 会 select 官方核心包拖 kmod-inet-diag 死路）；连带 ip-tiny→ip-full 反转（app
-`LUCI_DEPENDS` 含 `+ip-full`）。**重刷后页面恢复路径**：geo 数据走 LuCI 软件页
-（官方源官方签名，`v2ray-geoip`/`v2ray-geosite` 直接装）→ sing-box 走
-PassWall「App Update」页在线拉取（run#19 实机全链路验证）→ 订阅/节点 PassWall
-页导入。dnsmasq-full 与 kmod-nft-tproxy/-socket/-nat/kmod-tun 仍烤入底座；
-USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 + block-mount）
-2026-12-10 起烤入（kmod 运行时渠道不可得：官方 feed 无 kmod 供体且 ABI 失配）。
+`LUCI_DEPENDS` 含 `+ip-full`）。**unzip 亦烤入**（官方 feed 6.0-r9 ~170KB）：
+App Update 页解 xray zip 的唯一工具（api.lua 写死 `command -v unzip` 无
+fallback，busybox 无此 applet）。**重刷后页面恢复路径（2026-12-10 晚定稿，
+核心改 xray）**：geo 数据走 LuCI 软件页（官方源官方签名，`v2ray-geoip`/
+`v2ray-geosite` 直接装）→ **xray 走 PassWall「App Update」页在线拉取**
+（26.11.9 实机全页面验证；sing-box App Update 为结构性死路——87MB 二进制 >
+overlay df 上限 ~80M 的裸 df pre-check 永不通过，机制见 proxy-integration
+§七勘误）→ 订阅/节点 PassWall 页导入（vless 订阅默认链 xray 优先，重拉订阅
+节点自动 type=Xray）。dnsmasq-full 与 kmod-nft-tproxy/-socket/-nat/kmod-tun
+仍烤入底座；USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 +
+block-mount）2026-12-10 起烤入（kmod 运行时渠道不可得：官方 feed 无 kmod 供体
+且 ABI 失配；12-10 实机插盘全链路验证 + 整盘 ext4 格式化/挂载/读写压测 PASS）。
 完整配方与装机坑实录见仓库 `docs/rax3000m-proxy-integration.md` §七（2026-12-09
 七项实机复核全通过；12-09 晚透明代理经上游纯净对照实锤）；历史 `=m` 清单与
 feed 钉版记录见 git 历史（119c9a8）。
