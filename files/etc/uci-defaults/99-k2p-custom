@@ -56,6 +56,30 @@ for _s in $(uci -q show wireless | sed -n "s/^wireless\.\([A-Za-z0-9_]*\)\.disab
 done
 logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启（radio+SSID）"
 
+# 4b) 无线定稿参数（2026-12-11 用户实机拍板并验证，K2P A2 = MT7615 单芯双频）
+#    - country=CN：不设时驱动按世界域跑，5G 功率上限与可用信道非国内法规最优集；
+#      置 CN 后 149-161 高功率段解锁（config_generate 出厂不写 country）。
+#    - 2.4G：ch6 + HT20 + legacy_rates=0——HT40 在拥挤 2.4G 受邻频干扰反噬
+#      （PHY 翻倍是理论值，实际吞吐反降）；禁 802.11b 的 1-2Mbps legacy 速率，
+#      beacon/组播不再以最低速发出，空口时间让给有效流量（同代芯片最实惠一条）。
+#      ch6 为 2026-12-11 本地扫频结果（1/6/11 择不挤者，届时按需重扫）。
+#    - 5G：ch157 + VHT80——36-48 段紧邻 DFS（雷达误判触发整段静默 30 分钟，
+#      MT7615 的 DFS 处理偏弱），149-161 无 DFS 且功率上限更高；
+#      VHT80=867Mbps 为 2×2 物理上限（VHT160 本芯片不支持）。
+#    - 加密 sae-mixed（WPA2/WPA3 混合）：新设备 SAE / 老设备 CCMP，
+#      PMF 自动适配；mt76 驱动支持。⚠️ SSID/密码仍不预置（属个人凭据，
+#      重刷后在 LuCI 设置；本参数只定射频与加密形态）。
+uci set wireless.radio0.country='CN'
+uci set wireless.radio1.country='CN'
+uci set wireless.radio0.channel='6'
+uci set wireless.radio0.htmode='HT20'
+uci set wireless.default_radio0.legacy_rates='0'
+uci set wireless.radio1.channel='157'
+uci set wireless.radio1.htmode='VHT80'
+uci set wireless.default_radio0.encryption='sae-mixed'
+uci set wireless.default_radio1.encryption='sae-mixed'
+logger -t 99-k2p-custom "无线定稿已预置（CN / 2.4G ch6 HT20 no-legacy / 5G ch157 VHT80 / sae-mixed）"
+
 # 5) NTP 上游切国内（2026-12-02 UDP 123 只读实测，数据与基座无关）
 #    - 25.12 默认上游为境外 pool（config_generate 生成 0~3.openwrt.pool.ntp.org），
 #      实测 RTT 250–619ms 且池轮转不保证国内节点。
