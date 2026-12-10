@@ -115,7 +115,10 @@ jobs:
       # feeds 阶段。
       # 供料范围：
       #   passwall_packages（1ad2270）→ chinadns-ng / dns2socks / tcping（官方 feed
-      #   无，run#19 实机 apk 依赖解析实证）；
+      #   无，run#19 实机 apk 依赖解析实证）+ ipt2socks（Nftables_TP 组件 select 项：
+      #   ⚠️ kconfig select 不产生 feeds symlink——不显式 install 建链时包元数据
+      #   不存在，select 被【静默忽略】，config.buildinfo 无此行、镜像无此包、零报错
+      #   零警告；run#22 实证踩坑）；
       #   passwall_luci（7b42a315 = tag 26.12.1-1，与 12-09 实机运行时装机同版）
       #   → luci-app-passwall / luci-i18n-passwall-zh-cn（2026-12-10 烤入反转，
       #   理由见文件头注）。
@@ -131,7 +134,7 @@ jobs:
           echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
           echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
           ./scripts/feeds update passwall_packages passwall_luci
-          ./scripts/feeds install chinadns-ng dns2socks tcping luci-app-passwall luci-i18n-passwall-zh-cn
+          ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Apply config (repo root .config)
         run: cp .config openwrt/.config
@@ -300,6 +303,12 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=y' .config \
             && { echo '::error::Iptables_Transparent_Proxy 被回填 =y：fw4 系统应走 Nftables_TP，Iptables_TP 会拖 iptables 全家桶'; exit 1; } || true
           echo 'OK: 透明代理组件 = Nftables_TP（fw4 default）'
+          # 2026-12-10 run#22 实证补门禁：ipt2socks 必须在最终 .config（Nftables_TP
+          #   select 项）。feeds install 漏建 symlink 时 select 静默忽略（无报错、
+          #   config.buildinfo 无行、镜像无包），此门禁兜住该路径。
+          grep -q '^CONFIG_PACKAGE_ipt2socks=y' .config \
+            || { echo '::error::ipt2socks 丢失：Nftables_TP 组件 select 项未生效——feeds install 漏建 symlink 或组件未选（run#22 实证静默忽略机制）'; exit 1; }
+          echo 'OK: ipt2socks（Nftables_TP select 项在位）'
           # 2026-12-10 增补：USB 存储驱动烤入锚（运行时渠道不可得——官方 feed 无
           #   kmod 供体且 ABI 失配，见 .config USB 段注释；U 盘插测实证缺驱动无 /dev/sd*）
           grep -q '^CONFIG_PACKAGE_kmod-usb-storage=y' .config \

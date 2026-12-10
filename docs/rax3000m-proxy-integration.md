@@ -49,10 +49,14 @@ PassWall 供给演进（实录见 §七）：
 - `ipt2socks`（apk 26KB）：**不在 `LUCI_DEPENDS`**。它只被 app 的 Kconfig 选项
   `PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy` 在**编译时装进镜像**时
   `select`，运行时 .apk 清单不含。
-  **2026-12-10 起随烤入路线自动入镜像**：`Nftables_TP` 在 fw4 下 default y，
-  select ipt2socks + nftables + kmod-nft-socket/tproxy/nat（底座已烤 kmod，无增量；
-  ipt2socks 仅依赖 libpthread，不拖 iptables 全家桶）。透明代理仍由 sing-box 的
-  REDIRECT/TPROXY 承担，ipt2socks 只是组件 select 的搭售，不额外消耗路径。
+  ~~2026-12-10 起随烤入路线自动入镜像~~ **勘误（run#22 构建实证）**：`Nftables_TP`
+  在 fw4 下 default y 确会 `select` ipt2socks + nftables + kmod 系，但 **kconfig
+  select 不产生 feeds symlink**——ipt2socks 未列入 build.yml feeds install 时包
+  元数据不存在，select 被**静默忽略**（config.buildinfo 无此行、镜像无此包、零
+  报错零警告）→ **run#22 实际不含 ipt2socks**。build.yml 已补显式 install +
+  Verify 正检，run#23+ 生效；对现用路径无影响——透明代理由 sing-box 的
+  REDIRECT/TPROXY 承担（run#21 实测无 ipt2socks 启动 PASS），仅 Socks 节点类型
+  理论需要。
 - `v2ray-geoip` / `v2ray-geosite`（镜像 ~5.2MB：apk 4.53+0.68MB）：
   `app.sh` 只在 `protocol=_shunt` 分流节点分支检查 `geoip.dat`/`geosite.dat`；
   普通 VLESS 节点的 chnroute 分流来自文本 IP 表（`ispip.clang.cn` /
@@ -67,9 +71,11 @@ PassWall 供给演进（实录见 §七）：
 chinadns-ng 511283→399564 / dns2socks 24705→17830 / tcping 65747→5724）≈
 **12.90MiB**；2026-12-10 烤入反转再叠加：app+i18n（apk 876,027+17,682B，xz 后
 估 ~0.35MiB）+ ip-full 顶替 ip-tiny（~+258KiB 跟随链 libbpf1+libelf1）+
-ipt2socks（~26KB）+ USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 +
-block-mount，~1MB 量级）≈ **14.5MiB** 量级，距 fip-fit 28MB 安全线仍有 ~13MB 余量
-（build.yml 体积门禁 warn>28 / fail>29 站岗）；geo（~5.2MB）与核心（83MB 未
+USB 存储组（kmod-usb-storage/-uas + fs ext4/vfat/exfat/ntfs3 + block-mount，
+~1MB 量级）= **14.25MiB（run#22 实测 14,942,478 B）**，距 fip-fit 28MB 安全线
+仍有 ~13.7MB 余量（build.yml 体积门禁 warn>28 / fail>29 站岗；ipt2socks ~26KB
+因 feeds install 漏建 symlink 未随 run#22 入镜像——select 静默忽略机制，见
+上方勘误，build.yml 已修待 run#23 补齐）；geo（~5.2MB）与核心（83MB 未
 strip 二进制落 /usr/bin，占 overlay 不占镜像）维持运行时。
 
 ## 三、PassWall 节点参数约定（脱敏，2026-12-08 实机复核）
