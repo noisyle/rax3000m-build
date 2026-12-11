@@ -225,26 +225,28 @@ jobs:
             cp "$OUT/$f" "$KIT/"
           done
 
-          # build-info.txt：把全部构建坐标写死，供日后复现/定责
-          cat > "$KIT/build-info.txt" <<EOF
-# N1 S905D 旁路由固件构建坐标
-build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-run_number=${GITHUB_RUN_NUMBER}
-run_id=${GITHUB_RUN_ID}
-runner=${RUNNER_OS} / ${{ runner.arch }}
-rootfs_source=openwrt/openwrt
-rootfs_tag=${OPENWRT_TAG}
-rootfs_commit=${OPENWRT_COMMIT}
-target=armsr/armv8/generic
-kernel_release=ophub/kernel kernel_flippy
-kernel_version=${KERNEL_VER} (injected by packer; rootfs built against 6.12.112)
-packer=ophub/amlogic-s9xxx-openwrt
-packer_commit=${PACKER_REF}
-packer_args=board=${BOARD} size=${ROOTFS_PARTSIZE} ip=${LAN_IP} auto_kernel=false builder=${BUILDER}
-actions=actions/checkout@v4, actions/upload-artifact@v4
-image_name=${IMG_NAME}
-image_sha256=${IMG_SHA256}
-EOF
+          # build-info.txt：把全部构建坐标写死，供日后复现/定责。
+          # 用 echo 逐行写而非 heredoc：heredoc 正文需顶格，会与 YAML block scalar
+          # 的 10 空格缩进冲突，导致 block 提前终止（GitHub Actions 报 YAML syntax error）。
+          {
+            echo "# N1 S905D 旁路由固件构建坐标"
+            echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "run_number=${GITHUB_RUN_NUMBER}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "runner=${RUNNER_OS} / ${{ runner.arch }}"
+            echo "rootfs_source=openwrt/openwrt"
+            echo "rootfs_tag=${OPENWRT_TAG}"
+            echo "rootfs_commit=${OPENWRT_COMMIT}"
+            echo "target=armsr/armv8/generic"
+            echo "kernel_release=ophub/kernel kernel_flippy"
+            echo "kernel_version=${KERNEL_VER} (injected by packer; rootfs built against 6.12.112)"
+            echo "packer=ophub/amlogic-s9xxx-openwrt"
+            echo "packer_commit=${PACKER_REF}"
+            echo "packer_args=board=${BOARD} size=${ROOTFS_PARTSIZE} ip=${LAN_IP} auto_kernel=false builder=${BUILDER}"
+            echo "actions=actions/checkout@v4, actions/upload-artifact@v4"
+            echo "image_name=${IMG_NAME}"
+            echo "image_sha256=${IMG_SHA256}"
+          } > "$KIT/build-info.txt"
 
           # kit 自指纹：先于 README 生成，避免自引用
           ( cd "$KIT" && sha256sum *.img.gz *.tar.gz > kit-sha256sums.txt )
