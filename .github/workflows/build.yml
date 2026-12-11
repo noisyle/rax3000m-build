@@ -12,7 +12,9 @@ run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
 #   「收集 curated 产物目录 + 存在性校验」三步法。
 # 不采纳项（理由）：
 #   - 改名 openwrt→MzWrt：文件名 = tftp-root 弹药牌 / uboot 菜单取货牌，不可改；
-#   - GitHub Release 发布：与 uboot.yml 同口径，只发 artifact（不公开分发固件）；
+#   - GitHub Release 发布（2026-12-07 不采纳 → 2026-12-11 反转：artifact 有 90 天
+#     保留期，无法长期保存；新增 Release kit 步发「每设备固定 tag」的滚动 release，
+#     资产随构建覆盖更新。原「只发 artifact 不公开分发固件」口径随之终止）；
 #   - /mnt 大盘工作区与 config 独立仓库：单仓库单设备，复杂度不值；
 #   - DCW 黑名单列表（libdcw* / br-netfilter 等）：本 .config 不含这些包，无对象可禁。
 #     但其「defconfig → sed → defconfig → 再 sed」机制本身已采纳（见 Defconfig 步）：
@@ -55,6 +57,11 @@ on:
 concurrency:
   group: build-rax3000m-nand-${{ github.ref }}
   cancel-in-progress: true
+
+# Release kit 步需要 gh release create/upload 的仓库写权限（2026-12-11）。
+# 仅此一项提升，其余步骤不受影响（默认 token 权限仍受仓库设置约束）。
+permissions:
+  contents: write
 
 env:
   DEBIAN_FRONTEND: noninteractive
@@ -454,3 +461,35 @@ jobs:
           path: flash-nand-kit/
           retention-days: 90
           if-no-files-found: error
+
+      # ============================================================================
+      # Release kit（2026-12-11 新增：artifact 90 天保留期无法长期保存，发布到
+      # GitHub Release 长期保存。设计要点见 docs/rax3000m-go-live-runbook.md 同日段）：
+      #   - 每设备固定 tag（rax3000m-nand-latest / k2p-a2-latest），滚动覆盖不产生
+      #     版本 tag 堆积；资产 --clobber 覆盖，release 页永远只有「当前可用版」；
+      #   - 时间戳/commit/run 号进标题与正文（人读层），tag 不带时间戳；
+      #   - --latest=false：GitHub 全局 Latest 徽章是全仓库单数，两设备 release
+      #     互斥共抢会误导（K2P 构建会把 Latest 从 RAX 抢走），认 tag 前缀取用；
+      #   - 硬件身份四层一致防刷错：tag 前缀 / 标题 / 正文 ⚠️ 行 / 文件名
+      #     （openwrt-mediatek-filogic-cmcc_rax3000m-*）；
+      #   - 构建红/体积闸失败时本步不可达，坏产物上不了 release。
+      # ============================================================================
+      - name: Release kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="rax3000m-nand-latest"
+          STAMP="$(date -u +%Y%m%d-%H%M)"
+          TITLE="RAX3000M NAND · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
+          BODY=$(printf '%s\n%s\n%s' \
+            "**设备：RAX3000M（NAND 版，MT7981B）｜分支：main｜基座 OpenWrt v25.12.6**" \
+            "**构建：$(date -u +%Y-%m-%d %H:%M) UTC · run #${GITHUB_RUN_NUMBER} · commit ${GITHUB_SHA:0:7}**" \
+            "⚠️ 本 release 仅适用于 RAX3000M（NAND/DDR4）。K2P 用户请用 k2p-a2-latest。sha256 见 kit-sha256sums.txt；旧版构建可在 Actions artifact 保留期内（90 天）回溯。")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" flash-nand-kit/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$BODY" --latest=false
+          else
+            gh release create "$TAG" flash-nand-kit/* --title "$TITLE" --notes "$BODY" \
+              --target "$GITHUB_SHA" --latest=false
+          fi
+          echo "OK: release ${TAG} 已更新（${STAMP}）"
