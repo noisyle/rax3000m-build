@@ -61,6 +61,13 @@ workflow_dispatch（仅手动）
 
 > 落地时相对本规划的两处修正：① 官方产物名是 `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz`（无 `generic` 段，官方下载目录实证），glob 用 `*rootfs.tar.gz`；② packer 产物在 `$PACKAGED_OUTPUTPATH`（action 缓存目录，非 workspace），Verify/收集均从该变量取。
 
+> **首次推送修复（2026-12-11，提交 `a7910f1` / `71a4d8d`）：**
+> ① 依赖清单禁用 `distutils`——Ubuntu 24.04 的 Python 3.12 已移除该包，改用 `python3-setuptools`（对齐 main/k2p），并给 apt update/install 加三次重试；
+> ② `build-info.txt` 原用 heredoc，正文顶格与 `run: |` 的 10 空格 block 冲突，触发 `Invalid workflow file`（run #27 实证）；改用 `{ echo ...; } > file` 逐行写。
+> **纪律：workflow 改动推送前必须用真正的 YAML 解析器校验**（`pip install --target /tmp/yamlcheck pyyaml` 后 `yaml.safe_load()`）。`bash -n` 只验 shell 语法，验不出 YAML 结构——上述两个 bug 曾在本地潜伏整个落地期，首次推远端才暴露。PyYAML 1.1 把 `on` 读成布尔 `True` 是本地解析器差异，不影响 GitHub（YAML 1.2）。
+>
+> **触发方式：** main 与 n1 的 `build.yml` 均为 `workflow_dispatch` only。首次新建分支推送时 GitHub 会因 branch creation 自动跑一次（run #27），此后普通 push 不触发。测试构建须在 Actions 页手动 Run workflow，且弹窗「Use workflow from」默认 `main`——**必须切到 `n1-s905d-minimal`**，否则执行的是 RAX 的 workflow。run-name 会显示「Build n1-s905d-minimal · run #N」以区分。
+
 打包步骤关键参数：
 
 ```yaml
