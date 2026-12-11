@@ -39,7 +39,7 @@ PassWall 供给演进（实录见 §七）：
 | 烤入·底座 | dnsmasq-full（nftset）、kmod-nft-tproxy/-socket/-nat/-tun、kmod-tcp-bbr、kmod-nft-offload | 官方 feed |
 | 烤入·缺口小件 | chinadns-ng / dns2socks / tcping（合计 ~286KB） | `passwall_packages` 钉版 feed `1ad2270`（**官方 feed 无**；三件恰好 = `luci-app-passwall` 26.12.1 `LUCI_DEPENDS` 里官方源装不到的部分） |
 | **烤入·app + i18n（2026-12-10 反转）** | luci-app-passwall + luci-i18n-passwall-zh-cn | `passwall_luci` 钉版 feed `7b42a315`（= tag `26.12.1-1`，与 12-09 实机运行时装机同版）。动机：LuCI 软件页对第三方签名 apk 实测拒装（`UNTRUSTED signature`，`package-manager.js` 无 `--allow-untrusted` 开关），app 是重刷恢复路径唯一无法页面化的步骤；INCLUDE_ 组件全钉 off（aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包拖 kmod-inet-diag 死路）；连带 ip-tiny→ip-full 反转（`LUCI_DEPENDS` 含 `+ip-full`） |
-| **烤入·unzip（2026-12-10 晚定稿）** | unzip 6.0-r9（~170KB） | 官方 feed。**App Update 解包的阴性依赖**：api.lua 对 zip 后缀写死 `tools_name="unzip"` + `command -v unzip` 硬探测（无 fallback 到 7z/bsdtar），busybox 无 unzip applet，xray 官方 release 全是 zip——不烤则 App Update 装 xray 直接死。阴性依赖全量审计（12-10 设备对表）仅此一项烤入：openssl-util（手动抓 TLS 指纹，失败时前端 alert 自带「Requires OpenSSL」指引，订阅路径不触达）、geoview/haproxy（功能开关默认关）、bash（零调用点）均不烤 |
+| **烤入·unzip（2026-12-10 晚定稿）** | unzip 6.0-r9（~170KB） | 官方 feed。**App Update 解包的隐性依赖**：api.lua 对 zip 后缀写死 `tools_name="unzip"` + `command -v unzip` 硬探测（无 fallback 到 7z/bsdtar），busybox 无 unzip applet，xray 官方 release 全是 zip——不烤则 App Update 装 xray 直接死。隐性依赖全量审计（12-10 设备对表）仅此一项烤入：openssl-util（手动抓 TLS 指纹，失败时前端 alert 自带「Requires OpenSSL」指引，订阅路径不触达）、geoview/haproxy（功能开关默认关）、bash（零调用点）均不烤 |
 | 运行时·geo 数据（可选） | v2ray-geoip / v2ray-geosite（官方 feed 的 `net/v2ray-geodata` 提供） | 不烤入：`app.sh` 只对 `protocol=_shunt` 分流节点检查 geo；普通 VLESS 的 chnroute 走文本 IP 表；geo 自动更新默认关闭，烤入的快照会**静默过时**。重刷后 **LuCI 软件页直接装**（官方签名，页面可装性实测）或 `apk add v2ray-geoip v2ray-geosite`（2026-12-09 官方源直装实机验证） |
 | 烤入·预置 | `files/etc/uci-defaults/zz-rax3000m-passwall`：geo 更新源 jsdelivr 换源 + 每日 4:00 cron。**2026-12-10 起 app 烤入 → 首启时 passwall 配置已由 app 的 uci-defaults 生成 → 脚本 guard 通过自动生效**（首启即预置，无需手动补 §七 第 8 步）；rc.local 幂等护栏继续兜底 | 仓库 `files/` |
 | 运行时·核心 | **xray 裸二进制（2026-12-10 晚定稿，run#23 实机全页面验证）**：App Update 页直下（XTLS/Xray-core，api-cache 元数据→GH release 直链，支持 `gh_proxy_url` 前缀；zipped=zip → 依赖烤入的 unzip），26.11.9 arm64 二进制 32.9MB 实占 ~13M。**vless 订阅默认链 xray 优先**（subscribe.lua `DEFAULT_VLESS_TYPE`：has_xray→xray）——装好后重拉订阅，节点自动 type=Xray | 运行时落 `/usr/bin/xray` |
@@ -314,7 +314,7 @@ CPU 口 up，br-lan 流量正常；an8855 驱动探测本机不存在的芯片�
   PassWall 签名公钥进 `/etc/apk/keys/` 解除 UI 拒装，但放 key 也要 SSH，只省命令
   不省通道。
 
-### U 盘四环能力对表（2026-12-10 run#23 实机 + 阴性依赖审计同步）
+### U 盘四环能力对表（2026-12-10 run#23 实机 + 隐性依赖审计同步）
 
 | 环节 | 现固件页面可达性 | 机制/缺口 |
 |---|---|---|

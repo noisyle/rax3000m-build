@@ -135,7 +135,7 @@ jobs:
           echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
           ./scripts/feeds update passwall_packages passwall_luci
           # unzip 为官方 feed 包（非 passwall feed），随官方 install -a 建链；
-          # 烤入动机与阴性依赖审计见 .config unzip 段（App Update 解 xray zip 唯一依赖）
+          # 烤入动机与隐性依赖审计见 .config unzip 段（App Update 解 xray zip 唯一依赖）
           ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Apply config (repo root .config)
@@ -318,7 +318,7 @@ jobs:
           echo 'OK: kmod-usb-storage（USB 存储烤入锚）'
           # 2026-12-10 晚增补：unzip 烤入锚——PassWall App Update 解 xray zip 的
           #   唯一解包工具（api.lua 写死 `command -v unzip`，无 fallback；busybox
-          #   无此 applet）。官方 feed 包，阴性依赖审计唯一烤入项（.config unzip 段）
+          #   无此 applet）。官方 feed 包，隐性依赖审计唯一烤入项（.config unzip 段）
           grep -q '^CONFIG_PACKAGE_unzip=y' .config \
             || { echo '::error::unzip 丢失：App Update 页解 xray zip 唯一工具（api.lua 硬探测无 fallback），缺它则核心页面化渠道死'; exit 1; }
           echo 'OK: unzip（App Update 解包锚）'
