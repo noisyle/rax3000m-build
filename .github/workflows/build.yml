@@ -1,5 +1,10 @@
 name: Build K2P A2 minimal
 
+# Release kit 步需要 gh release create/upload 的仓库写权限（2026-12-11）。
+# 仅此一项提升，其余步骤不受影响。
+permissions:
+  contents: write
+
 # 运行记录标题带分支名：Actions 左侧列表只取默认分支的 name（三个分支共用 build.yml，
 # 显示同一名字），但每条 run 的标题取运行分支的 run-name，借此区分设备。
 run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
@@ -189,3 +194,35 @@ jobs:
           path: k2p-a2-minimal-kit/
           retention-days: 90
           if-no-files-found: error
+
+      # ============================================================================
+      # Release kit（2026-12-11 新增，与 main 分支同构：artifact 90 天保留期无法
+      # 长期保存，发布到 GitHub Release 长期保存）：
+      #   - 每设备固定 tag（k2p-a2-latest），滚动覆盖不产生版本 tag 堆积；
+      #     资产 --clobber 覆盖，release 页永远只有「当前可用版」；
+      #   - 时间戳/commit/run 号进标题与正文（人读层），tag 不带时间戳；
+      #   - --latest=false：GitHub 全局 Latest 徽章全仓库单数，与 RAX 的 release
+      #     互斥共抢会互相误导，认 tag 前缀取用；
+      #   - 硬件身份四层一致防刷错：tag 前缀 / 标题 / 正文 ⚠️ 行 / 文件名
+      #     （openwrt-ramips-mt7621-phicomm_k2p-*）；
+      #   - 构建红/体积闸失败时本步不可达，坏产物上不了 release。
+      # ============================================================================
+      - name: Release kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="k2p-a2-latest"
+          STAMP="$(date -u +%Y%m%d-%H%M)"
+          TITLE="K2P A2 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
+          BODY=$(printf '%s\n%s\n%s' \
+            "**设备：K2P A2（MT7621）｜分支：k2p-a2-minimal｜基座 OpenWrt v25.12.6**" \
+            "**构建：$(date -u +%Y-%m-%d %H:%M) UTC · run #${GITHUB_RUN_NUMBER} · commit ${GITHUB_SHA:0:7}**" \
+            "⚠️ 本 release 仅适用于 Phicomm K2P A2。RAX3000M 用户请用 rax3000m-nand-latest。sha256 见 kit-sha256sums.txt；sysupgrade.bin 硬顶 15744KiB（OpBoot 写入上限）；旧版构建可在 Actions artifact 保留期内（90 天）回溯。")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" k2p-a2-minimal-kit/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$BODY" --latest=false
+          else
+            gh release create "$TAG" k2p-a2-minimal-kit/* --title "$TITLE" --notes "$BODY" \
+              --target "$GITHUB_SHA" --latest=false
+          fi
+          echo "OK: release ${TAG} 已更新（${STAMP}）"
