@@ -51,7 +51,7 @@ workflow_dispatch（仅手动）
   → cp .config + files/ overlay
   → make defconfig + 正向/负向 Verify
   → make download（清 <1KB 残件）
-  → make -j（按精确文件名取目标级 rootfs，非 glob 计数）
+  → make -j（排除 -targz- 后取唯一 rootfs，归一化为 packer-input/rootfs.tar.gz）
   → ophub packer（钉 commit，s905d，6.12.121，auto_kernel=false）
   → Verify img.gz（非空 + gzip -t + 镜像名含 s905d/k6.12.121 + sha256）
   → 收集 manifest / sha256sums / config.buildinfo / feeds.buildinfo
@@ -60,7 +60,10 @@ workflow_dispatch（仅手动）
 ```
 
 > 落地时相对本规划的三处修正：
-> ① **rootfs 产物两份（run #28 实证）**：v25.12 起 `armsr/armv8` 同目录产出目标级 `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz` 与设备级 `...-generic-targz-rootfs.tar.gz`（后者按 `DEVICE_generic` 包集构建，比目标级多 ~69 个 kmod 与 `modules.d`/`modules-boot.d` 条目；24.10 只有前者）。glob `*rootfs.tar.gz` 必然匹配 2 份，故改为**精确文件名**选取目标级那份，并断言 `OPENWRT_VER` 与 `OPENWRT_TAG` 同步；
+> ① **rootfs 产物两份（run #28 + #29 双次实证）**：v25.12 起同目录产出两份 targz（24.10 只有第一份）——
+> `openwrt-armsr-armv8-generic-rootfs.tar.gz`（经典版，4.3MB）与 `openwrt-armsr-armv8-generic-targz-rootfs.tar.gz`（25.12 新增设备级版，5.6MB，按 `DEVICE_generic` 包集多带 ~69 个 kmod 与 `modules.d` 条目）。
+> **关键：本地编译的产物名不含版本段**（我们没传 `VERSION_NUMBER`；官方下载目录里的 `openwrt-25.12.6-...` 是发布流水线带版本的结果）。run #29 曾按官方名硬编码，直接「目标级 rootfs 缺失」。
+> 故改为：glob 后**排除 `*-targz-rootfs.tar.gz`，要求恰好余 1 份**，再把它归一化为 `packer-input/rootfs.tar.gz` 喂 packer（packer 侧 `head -n 1` 只剩一个候选，命名再变也不影响）；
 > ② packer 产物在 `$PACKAGED_OUTPUTPATH`（action 缓存目录，非 workspace），Verify/收集均从该变量取；
 > ③ `openwrt_path` 随之从 glob 改为精确路径（`${{ env.OPENWRT_VER }}` 拼接）。
 
@@ -76,7 +79,7 @@ workflow_dispatch（仅手动）
 ```yaml
 - uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
   with:
-    openwrt_path: openwrt/bin/targets/armsr/armv8/openwrt-${{ env.OPENWRT_VER }}-armsr-armv8-rootfs.tar.gz
+    openwrt_path: packer-input/rootfs.tar.gz   # 编译步归一化的固定路径
     openwrt_board: s905d
     kernel_repo: ophub/kernel
     kernel_usage: flippy
@@ -138,7 +141,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 
 ```text
 openwrt-n1-s905d-<date>.img.gz
-openwrt-25.12.6-armsr-armv8-rootfs.tar.gz   # 目标级 rootfs（非设备级 targz）
+openwrt-armsr-armv8-generic-rootfs.tar.gz   # 经典 rootfs（本地产物名不带版本段；非 -targz- 设备级）
 manifest / sha256sums / config.buildinfo / feeds.buildinfo
 build-info.txt / kit-sha256sums.txt / README.md
 ```
