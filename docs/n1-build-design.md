@@ -142,7 +142,7 @@ build-info.txt / kit-sha256sums.txt / README.md
 - `img.gz` 非空 + `gzip -t`
 - kit 实体文件 sha256 自洽
 - 负向门禁：`luci-app-amlogic` / docker / dae / passwall 不在 Layer 0
-- **BBR 模块**：镜像内 `/lib/modules/6.12.121/**/tcp_bbr.ko` 存在性断言（缺失即告警，供退路决策，不静默通过）；机理与退路见 `n1-project-comparison.md` §七
+- **BBR 模块**：软断言 packer 内核包 `/opt/kernel/modules-6.12.121.tar.gz` 含 `tcp_bbr.ko(.zst)`（最终镜像 `/lib/modules` 唯一来源）——缺失/缺包只 `::warning::` 不阻断，供退路决策，不静默通过；机理与退路见 `n1-project-comparison.md` §七
 
 ## 待办清单
 
