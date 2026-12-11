@@ -20,11 +20,18 @@ run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
 # 关键源码级事实（已核实，改参数前先复核）：
 #   - packer action.yml：openwrt_path 接受 glob；产物落在 $PACKAGED_OUTPUTPATH，
 #     文件名 openwrt_official_amlogic_s905d_k6.12.121_YYYY.MM.DD.img.gz；
+#   - action 用 `cp -vf ${openwrt_path} -t openwrt-armsr/` 拷贝，remake 侧再
+#     `ls openwrt-armsr/*rootfs.tar.gz | head -n 1` 取第一份 → 传 glob 若匹配多份，
+#     会按字典序被选中（generic-targz 排在 rootfs 之前），故必须传精确文件路径。
 #   - remake 脚本：-u 去 kernel_ 前缀（flippy 有效）、-s boot/root（384/2048 有效）、
 #     -k 必须与 -a false 同给，否则 auto_kernel=true 浮到最新版；
 #   - 打包器先删 rootfs 自带 /lib/modules/* 再注入内核包模块 → 6.12.112 模块不会残留；
 #   - armsr 单 DEVICE（TARGET_DEVICES += generic），无需 TARGET_MULTI_PROFILE；
-#   - rootfs 产物名 openwrt-25.12.6-armsr-armv8-rootfs.tar.gz（无 generic 段）。
+#   - v25.12 起 armsr/armv8 同时产出两份 rootfs（24.10 只有后者）：
+#       目标级 openwrt-25.12.6-armsr-armv8-rootfs.tar.gz          ← 喂 packer 用这份
+#       设备级 openwrt-25.12.6-armsr-armv8-generic-targz-rootfs.tar.gz（含 DEVICE_generic 的
+#       额外 kmod 与 modules.d 条目，比目标级多 ~69 个模块）
+#     故不能用 *rootfs.tar.gz 计数断言（run #28 即败于此），必须精确名选取。
 #
 # 纪律：只上传 artifact（90 天），不建 Release、不公开分发、不烤在线升级器。
 # ============================================================================
@@ -39,6 +46,7 @@ concurrency:
 
 env:
   OPENWRT_TAG: v25.12.6
+  OPENWRT_VER: 25.12.6      # 必须与 OPENWRT_TAG 去掉 v 后一致（Compile 步断言）
   PACKER_REF: 57230c295951abe0f0cf93e1c9df08e392f6346a
   KERNEL_VER: 6.12.121
   BOARD: s905d
@@ -146,18 +154,25 @@ jobs:
       - name: Compile rootfs
         working-directory: openwrt
         run: |
+          fail() { echo "::error::$1"; exit 1; }
           make -j$(nproc) || make -j1 V=s
-          ROOTFS=( bin/targets/armsr/armv8/*rootfs.tar.gz )
-          [ "${#ROOTFS[@]}" -eq 1 ] && [ -s "${ROOTFS[0]}" ] \
-            || { echo "::error::rootfs.tar.gz 数量=${#ROOTFS[@]} 或为空（检查 armsr 产物名是否漂移）"; exit 1; }
-          echo "OK: rootfs = ${ROOTFS[0]} ($(stat -c%s "${ROOTFS[0]}") bytes)"
-          echo "ROOTFS_PATH=openwrt/${ROOTFS[0]}" >> "$GITHUB_ENV"
+          # 精确名选取，不用 glob 计数：v25.12 起同目录还有设备级 *-targz-rootfs.tar.gz。
+          [ "$OPENWRT_TAG" = "v$OPENWRT_VER" ] \
+            || fail "OPENWRT_TAG($OPENWRT_TAG) 与 OPENWRT_VER($OPENWRT_VER) 不同步"
+          ROOTFS="bin/targets/armsr/armv8/openwrt-${OPENWRT_VER}-armsr-armv8-rootfs.tar.gz"
+          [ -s "$ROOTFS" ] \
+            || { ls -1 bin/targets/armsr/armv8/*rootfs.tar.gz 2>/dev/null; fail "目标级 rootfs 缺失或为空：$ROOTFS"; }
+          echo "OK: rootfs = $ROOTFS ($(stat -c%s "$ROOTFS") bytes)"
+          echo "--- 目录内全部 rootfs（记录上游产物形态，仅供溯源）---"
+          ls -1 bin/targets/armsr/armv8/*rootfs.tar.gz || true
+          echo "ROOTFS_PATH=openwrt/$ROOTFS" >> "$GITHUB_ENV"
+          echo "ROOTFS_NAME=$(basename "$ROOTFS")" >> "$GITHUB_ENV"
 
       # ---------- ④ ophub 打包器注入 flippy 内核 ----------
       - name: Package N1 image (pinned packer + pinned kernel)
         uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
         with:
-          openwrt_path: openwrt/bin/targets/armsr/armv8/*rootfs.tar.gz
+          openwrt_path: openwrt/bin/targets/armsr/armv8/openwrt-${{ env.OPENWRT_VER }}-armsr-armv8-rootfs.tar.gz
           openwrt_board: s905d
           kernel_repo: ophub/kernel
           kernel_usage: flippy
@@ -210,10 +225,10 @@ jobs:
           cp "$IMG_PATH" "$KIT/$IMG_NAME"
 
           # rootfs 原料（溯源用，注：不含 flippy 内核）
-          ROOTFS=( "$OUT"/*rootfs.tar.gz )
-          [ "${#ROOTFS[@]}" -eq 1 ] && [ -s "${ROOTFS[0]}" ] \
-            || { echo "::error::rootfs 原料数量=${#ROOTFS[@]}"; exit 1; }
-          cp "${ROOTFS[0]}" "$KIT/$(basename "${ROOTFS[0]}")"
+          ROOTFS="$OUT/$ROOTFS_NAME"
+          [ -s "$ROOTFS" ] \
+            || { ls -1 "$OUT"/*rootfs.tar.gz 2>/dev/null; echo "::error::rootfs 原料缺失或为空：$ROOTFS"; exit 1; }
+          cp "$ROOTFS" "$KIT/$(basename "$ROOTFS")"
 
           # 溯源件：manifest 用 glob 归一化（v25.12.6 产物名 openwrt-25.12.6-armsr-armv8.manifest）
           MANIFESTS=( "$OUT"/*.manifest )
@@ -237,6 +252,7 @@ jobs:
             echo "rootfs_source=openwrt/openwrt"
             echo "rootfs_tag=${OPENWRT_TAG}"
             echo "rootfs_commit=${OPENWRT_COMMIT}"
+            echo "rootfs_file=${ROOTFS_NAME}（目标级 rootfs，非设备级 *-targz-rootfs.tar.gz）"
             echo "target=armsr/armv8/generic"
             echo "kernel_release=ophub/kernel kernel_flippy"
             echo "kernel_version=${KERNEL_VER} (injected by packer; rootfs built against 6.12.112)"

@@ -51,7 +51,7 @@ workflow_dispatch（仅手动）
   → cp .config + files/ overlay
   → make defconfig + 正向/负向 Verify
   → make download（清 <1KB 残件）
-  → make -j（断言 rootfs.tar.gz 恰好 1 份）
+  → make -j（按精确文件名取目标级 rootfs，非 glob 计数）
   → ophub packer（钉 commit，s905d，6.12.121，auto_kernel=false）
   → Verify img.gz（非空 + gzip -t + 镜像名含 s905d/k6.12.121 + sha256）
   → 收集 manifest / sha256sums / config.buildinfo / feeds.buildinfo
@@ -59,7 +59,10 @@ workflow_dispatch（仅手动）
   → upload-artifact@v4
 ```
 
-> 落地时相对本规划的两处修正：① 官方产物名是 `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz`（无 `generic` 段，官方下载目录实证），glob 用 `*rootfs.tar.gz`；② packer 产物在 `$PACKAGED_OUTPUTPATH`（action 缓存目录，非 workspace），Verify/收集均从该变量取。
+> 落地时相对本规划的三处修正：
+> ① **rootfs 产物两份（run #28 实证）**：v25.12 起 `armsr/armv8` 同目录产出目标级 `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz` 与设备级 `...-generic-targz-rootfs.tar.gz`（后者按 `DEVICE_generic` 包集构建，比目标级多 ~69 个 kmod 与 `modules.d`/`modules-boot.d` 条目；24.10 只有前者）。glob `*rootfs.tar.gz` 必然匹配 2 份，故改为**精确文件名**选取目标级那份，并断言 `OPENWRT_VER` 与 `OPENWRT_TAG` 同步；
+> ② packer 产物在 `$PACKAGED_OUTPUTPATH`（action 缓存目录，非 workspace），Verify/收集均从该变量取；
+> ③ `openwrt_path` 随之从 glob 改为精确路径（`${{ env.OPENWRT_VER }}` 拼接）。
 
 > **首次推送修复（2026-12-11，提交 `a7910f1` / `71a4d8d`）：**
 > ① 依赖清单禁用 `distutils`——Ubuntu 24.04 的 Python 3.12 已移除该包，改用 `python3-setuptools`（对齐 main/k2p），并给 apt update/install 加三次重试；
@@ -73,7 +76,7 @@ workflow_dispatch（仅手动）
 ```yaml
 - uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
   with:
-    openwrt_path: openwrt/bin/targets/armsr/armv8/*rootfs.tar.gz
+    openwrt_path: openwrt/bin/targets/armsr/armv8/openwrt-${{ env.OPENWRT_VER }}-armsr-armv8-rootfs.tar.gz
     openwrt_board: s905d
     kernel_repo: ophub/kernel
     kernel_usage: flippy
@@ -135,7 +138,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 
 ```text
 openwrt-n1-s905d-<date>.img.gz
-openwrt-armsr-armv8-generic-rootfs.tar.gz
+openwrt-25.12.6-armsr-armv8-rootfs.tar.gz   # 目标级 rootfs（非设备级 targz）
 manifest / sha256sums / config.buildinfo / feeds.buildinfo
 build-info.txt / kit-sha256sums.txt / README.md
 ```
