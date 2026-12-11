@@ -40,7 +40,7 @@
 
 **为什么是 6.12.121：** 它包含 `mm/mmu_gather: flush pending references early before the folio limit`（收录为 CVE-2026-143556，High / CVSS 7.0），并回退了一个 hugetlb 重构。回退位依次为 `6.12.120` → `6.12.119`。N1 内核与 rootfs 构建解耦，单独改内核版本**不需要重编 rootfs**。详见 `n1-kernel-lineage.md`。
 
-## Workflow 骨架（规划，尚未落地）
+## Workflow 骨架（已落地于 `.github/workflows/build.yml`，2026-12-11）
 
 ```text
 workflow_dispatch（仅手动）
@@ -49,22 +49,24 @@ workflow_dispatch（仅手动）
   → clone v25.12.6（记录 commit）
   → feeds update/install -a（本阶段无第三方 feed）
   → cp .config + files/ overlay
-  → defconfig 两遍钉线 + 正向 Verify
+  → make defconfig + 正向/负向 Verify
   → make download（清 <1KB 残件）
-  → make -j
-  → 收集 manifest / sha256sums / config.buildinfo / feeds.buildinfo
+  → make -j（断言 rootfs.tar.gz 恰好 1 份）
   → ophub packer（钉 commit，s905d，6.12.121，auto_kernel=false）
-  → 检查 img.gz 非空 + gzip -t + sha256
-  → 生成 n1-flash-kit（含 build-info.txt / README）
+  → Verify img.gz（非空 + gzip -t + 镜像名含 s905d/k6.12.121 + sha256）
+  → 收集 manifest / sha256sums / config.buildinfo / feeds.buildinfo
+  → 生成 n1-flash-kit（build-info.txt / README / kit-sha256sums.txt）
   → upload-artifact@v4
 ```
+
+> 落地时相对本规划的两处修正：① 官方产物名是 `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz`（无 `generic` 段，官方下载目录实证），glob 用 `*rootfs.tar.gz`；② packer 产物在 `$PACKAGED_OUTPUTPATH`（action 缓存目录，非 workspace），Verify/收集均从该变量取。
 
 打包步骤关键参数：
 
 ```yaml
 - uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
   with:
-    openwrt_path: openwrt/bin/targets/armsr/armv8/*-generic-rootfs.tar.gz
+    openwrt_path: openwrt/bin/targets/armsr/armv8/*rootfs.tar.gz
     openwrt_board: s905d
     kernel_repo: ophub/kernel
     kernel_usage: flippy
@@ -141,9 +143,12 @@ build-info.txt / kit-sha256sums.txt / README.md
 - kit 实体文件 sha256 自洽
 - 负向门禁：`luci-app-amlogic` / docker / dae / passwall 不在 Layer 0
 
-## 待办清单（本分支尚未落地）
+## 待办清单
 
-- [ ] workflow（`workflow_dispatch` only，钉版 packer commit）
-- [ ] `.config` + `files/etc/uci-defaults/99-n1-custom`
+- [x] workflow（`workflow_dispatch` only，钉版 packer commit）—— 2026-12-11 落地
+- [x] `.config` + `files/etc/uci-defaults/99-n1-custom` + sysctl —— 2026-12-11 落地
+- [x] 打包器参数源码级核实（action.yml 输入名、`-u/-k/-a/-s`、`$PACKAGED_OUTPUTPATH`、产物名、设备符号）—— 2026-12-11
+- [ ] 首次 Actions 构建验证（验证 workflow 真实跑通、kmod 6.12.121 注入）
 - [ ] 科学上网方案定稿（候选与取舍见 `n1-proxy-options.md`）
 - [ ] 首次 U 盘实测 → eMMC 安装，按 `n1-flash-runbook.md`
+- [ ] 全部跑通后再推送本分支到远端（当前保持本地，用户要求）

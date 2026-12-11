@@ -1,457 +1,241 @@
-name: Build RAX3000M NAND (Flash-NAND kit)
+name: Build N1 S905D Minimal (OpenWrt rootfs + flippy kernel)
 
-# 运行记录标题带分支名：Actions 左侧列表只取默认分支的 name（三个分支共用 build.yml，
-# 显示同一名字），但每条 run 的标题取运行分支的 run-name，借此区分设备。
-# ⚠️ 本分支 workflow 仍是 RAX 占位，未落地 N1 构建——在 Actions 里选 n1 分支运行会构建出 RAX 固件。
+# 运行记录标题带分支名（三分支共用 build.yml，左侧列表只显示默认分支的 name）。
 run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
 
 # ============================================================================
-# 2026-12-07 重构：产物形态对齐 mzwrt Flash-NAND 三件套（瘦镜像路线不变）
+# 斐讯 N1 (S905D) 旁路由固件 —— 构建链设计（2026-12-11 定稿）
 #
-# 参考实现：mzwrt/mzwrt-25-12 的 .github/workflows/rax3000m-openwrt.yml。
-# 采纳项：concurrency 防并发、runner 清盘（磁盘保险）、dl <1KB 残件清理、
-#   「收集 curated 产物目录 + 存在性校验」三步法。
-# 不采纳项（理由）：
-#   - 改名 openwrt→MzWrt：文件名 = tftp-root 弹药牌 / uboot 菜单取货牌，不可改；
-#   - GitHub Release 发布：与 uboot.yml 同口径，只发 artifact（不公开分发固件）；
-#   - /mnt 大盘工作区与 config 独立仓库：单仓库单设备，复杂度不值；
-#   - DCW 黑名单列表（libdcw* / br-netfilter 等）：本 .config 不含这些包，无对象可禁。
-#     但其「defconfig → sed → defconfig → 再 sed」机制本身已采纳（见 Defconfig 步）：
-#     run#14/#15 实证 OPENSSL_ENGINE 会被 25.12 defconfig 回填，漏掉最后一次 sed
-#     会在 Verify 步红；排障时对照 mzwrt 同版本脚本，见 docs/build-troubleshooting.md。
+# 与 RAX/K2P 的根本差异（详见 docs/n1-build-design.md / n1-kernel-lineage.md）：
+#   - N1 是 Amlogic 电视盒子，OpenWrt 官方 armsr/armv8 只产出通用 rootfs.tar.gz，
+#     不含 S905D 的 dtb / u-boot 脚本 / 分区布局，无法直接刷机；
+#   - 故本工作流是两段式：① 官方源码编 rootfs → ② 打包器注入 flippy 内核 + 板型适配
+#     打成 s905d 的 img.gz。RAX/K2P 是官方 target 一步到位，不需要打包器。
 #
-# 瘦镜像铁律（run #12/#13，.config 头注详证）：
-#   - sysupgrade ≤28MB（风险规避纪律，非精确物理边界：22.56/28.25MiB 实证正常、48/65MB 未生效；
-#     「读大卷挂死」旧归因缺串口证据且与 12-05 halt 在 BL2 阶段矛盾，见 incident §三）；
-#   - PassWall 供给演进：run#12/#13 全家 =m（编不装）→ 9533320 全撤（纯基础
-#     镜像）→ 2026-12-08 晚 run#19 运行时装回成功后重新供料 → 同日二次审计按
-#     「只烤运行时装 app 必需且官方源没有的包」收敛定案 → 2026-12-10 反转：
-#     烤入 luci-app-passwall + i18n（passwall_luci 钉版 feed 供料）。动机 = 页面
-#     可装性实测：LuCI 软件页对第三方签名 apk 拒装（UNTRUSTED signature，
-#     package-manager.js 无 --allow-untrusted 开关），app 是重刷恢复路径上唯一
-#     无法页面化的步骤；烤入后重刷即得完整 LuCI 页面恢复路径（geo 软件页 /
-#     sing-box App Update 页 / 订阅节点 PassWall 页）。连带 ip-tiny→ip-full 反转
-#     （app LUCI_DEPENDS 含 +ip-full，两者 world 冲突）；INCLUDE_ 组件全钉 off
-#     （aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包拖 kmod-inet-diag
-#     死路）。不烤：geo 数据（官方源软件页可装 + 静态快照会过时）、核心（官方包
-#     kmod-inet-diag 死路，App Update 页在线拉取）。实录见
-#     docs/rax3000m-proxy-integration.md §七。
+# 基座三元组（全钉版，可复现；工程纪律对齐 RAX main）：
+#   rootfs  : openwrt/openwrt tag v25.12.6（记 git rev-parse HEAD）
+#   内核    : ophub/kernel kernel_flippy 6.12.121.tar.gz（-k 6.12.121 -u flippy -a false）
+#   打包器  : ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
 #
-# Flash-NAND kit 产物形态（对号入座 mzwrt Flash-NAND 刷机四步）：
-#   ① preloader（bl2.html）→ kit 的 nand-ddr4-preloader.bin（本机 DDR4）
-#   ② uboot（uboot.html）→ 不在本 kit：独立流水线 uboot.yml（bl-mt798x web uboot）
-#      / 现役 fip-fit（2821db8d）
-#   ③ recovery → kit 的 initramfs-recovery.itb（默认必产出，见 Verify 注）
-#   ④ sysupgrade → kit 的 squashfs-sysupgrade.itb（两段式：recovery 系统内刷，
-#      直刷 = 无 overlay，12-05 救援实证）
-#   附：nand-ddr4-bl31-uboot.fip = OpenWrt 官方链 fip（NMBM/BMT 语义），非现役 fip-fit。
+# 关键源码级事实（已核实，改参数前先复核）：
+#   - packer action.yml：openwrt_path 接受 glob；产物落在 $PACKAGED_OUTPUTPATH，
+#     文件名 openwrt_official_amlogic_s905d_k6.12.121_YYYY.MM.DD.img.gz；
+#   - remake 脚本：-u 去 kernel_ 前缀（flippy 有效）、-s boot/root（384/2048 有效）、
+#     -k 必须与 -a false 同给，否则 auto_kernel=true 浮到最新版；
+#   - 打包器先删 rootfs 自带 /lib/modules/* 再注入内核包模块 → 6.12.112 模块不会残留；
+#   - armsr 单 DEVICE（TARGET_DEVICES += generic），无需 TARGET_MULTI_PROFILE；
+#   - rootfs 产物名 openwrt-25.12.6-armsr-armv8-rootfs.tar.gz（无 generic 段）。
+#
+# 纪律：只上传 artifact（90 天），不建 Release、不公开分发、不烤在线升级器。
 # ============================================================================
 
 on:
-  workflow_dispatch:          # 手动触发：仓库 Actions 标签页 → Run workflow
-  # schedule:                  # 如需每周自动编译，取消下面两行注释
-  #   - cron: "0 18 * * 5"    # UTC 周五 18:00 = 北京时间周六 02:00（60 天无活动会自动停用）
+  workflow_dispatch:          # 手动触发：Actions 页 → Run workflow
+  # schedule:                  # 不启用：基座刻意钉版，定时跑只会制造无意义漂移
 
-# 防 并发构建互相踩（mzwrt 同款）：同分支再点一次 Run 会取消上一次
 concurrency:
-  group: build-rax3000m-nand-${{ github.ref }}
-  cancel-in-progress: true
+  group: n1-s905d-minimal-build
+  cancel-in-progress: false
 
 env:
-  DEBIAN_FRONTEND: noninteractive
-  TZ: Asia/Shanghai
+  OPENWRT_TAG: v25.12.6
+  PACKER_REF: 57230c295951abe0f0cf93e1c9df08e392f6346a
+  KERNEL_VER: 6.12.121
+  BOARD: s905d
+  LAN_IP: 192.168.188.1
+  ROOTFS_PARTSIZE: 384/2048
+  BUILDER: n1min
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 330      # 留 30 分钟余量，低于 GitHub 6 小时硬上限
-
+    timeout-minutes: 330
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # mzwrt 同款清盘：runner 预装大件（dotnet/android/ghc/CodeQL）回收 ~10GB+
-      # 磁盘。历史 12 runs 未触顶（瘦镜像体量小），此项为对冲上游源码/依赖逐年
-      # 膨胀的纯保险，1 分钟内完成。
       - name: Free disk space
         run: |
-          sudo swapoff -a || true
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup || true
-          sudo apt-get clean || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
+          docker rmi $(docker images -q) 2>/dev/null || true
           df -h /
 
-      # 依赖清单依据 openwrt v25.12.6 官方 README（binutils bzip2 diff find flex
-      # gawk gcc getopt grep install libc-dev libz-dev make4.1+ perl python3.7+
-      # rsync subversion unzip which），runner 预装项省略，补齐编译常用项。
-      # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，25.12 不需要）。
-      # bzip2 + libbz2-dev：官方清单里的 bzip2（+ 部分源码的 tar.bz2 解包），
-      #   ubuntu runner 未预装，缺了会在下载阶段报错。
-      #
-      # ⚠️ 故障史（2026-12-01 runner → security.ubuntu.com 偶发 Connection failed /
-      #   503，apt 反复重试 37 分钟后 E: Unable to fetch some archives，exit 100）：
-      #   加固两层——① Acquire::Retries 单包下载重试；② update / install 各整体
-      #   重试 3 次（间隔 60s）。问题与基座/设备无关，两分支通用。
-      - name: Install toolchain
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          echo 'Acquire::Retries "8";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
-          ok=0
           for i in 1 2 3; do
-            sudo apt-get update && { ok=1; break; } || { echo "::warning::apt-get update failed (try $i/3)"; sleep 60; }
+            sudo apt-get update && break || sleep 15
           done
-          [ "$ok" = 1 ] || { echo '::error::apt-get update 三次失败，放弃'; exit 1; }
-          ok=0
-          for i in 1 2 3; do
-            sudo apt-get -y install build-essential clang flex bison g++ gawk \
-              gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
-              python3-setuptools rsync subversion swig unzip zlib1g-dev file wget \
-              bzip2 libbz2-dev && { ok=1; break; } || { echo "::warning::apt-get install failed (try $i/3)"; sleep 60; }
-          done
-          [ "$ok" = 1 ] || { echo '::error::apt-get install 三次失败，放弃'; exit 1; }
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3 distutils file wget \
+            rsync unzip zlib1g-dev libelf-dev qemu-utils pigz > /dev/null
 
-      - name: Clone OpenWrt source
-        run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
+      # ---------- ① 源码 + 溯源坐标 ----------
+      - name: Clone OpenWrt (pinned tag)
+        run: |
+          git clone --depth 1 -b "$OPENWRT_TAG" https://github.com/openwrt/openwrt openwrt
+          echo "OPENWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "克隆完成：$OPENWRT_TAG = $(git -C openwrt rev-parse HEAD)"
 
-      # 官方 feed 先装全（install -a），passwall 两个 feed 只按需装 .config 引用的
-      # 包（2026-12-10 定案：缺口三件 + app + i18n 烤入）——不 install -a 第三方
-      # feed：省掉上百个无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata
-      # 的 geo 包若被 feed 同名覆盖会改变版本来源；passwall_packages 也有 xray-core
-      # 同名包，官方在前不覆盖，见 docs/rax3000m-package-selection.md §七）、缩短
-      # feeds 阶段。
-      # 供料范围：
-      #   passwall_packages（1ad2270）→ chinadns-ng / dns2socks / tcping（官方 feed
-      #   无，run#19 实机 apk 依赖解析实证）+ ipt2socks（Nftables_TP 组件 select 项：
-      #   ⚠️ kconfig select 不产生 feeds symlink——不显式 install 建链时包元数据
-      #   不存在，select 被【静默忽略】，config.buildinfo 无此行、镜像无此包、零报错
-      #   零警告；run#22 实证踩坑）；
-      #   passwall_luci（7b42a315 = tag 26.12.1-1，与 12-09 实机运行时装机同版）
-      #   → luci-app-passwall / luci-i18n-passwall-zh-cn（2026-12-10 烤入反转，
-      #   理由见文件头注）。
-      # geo 数据不烤（重刷后 LuCI 软件页官方源直装，页面可装性已实测）；理由见
-      # 文件头注与 docs/rax3000m-proxy-integration.md。
-      # commit 钉版原因与 ^sha 语法铁律（`;` 后接的是分支名）见
-      # docs/build-troubleshooting.md。
-      - name: Setup feeds (official + passwall_packages + passwall_luci scoped)
+      - name: Setup feeds (official only)
         working-directory: openwrt
         run: |
+          # Layer 0 无第三方 feed：只跑官方 update/install，与「钉版 + 极简」一致。
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
-          echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
-          ./scripts/feeds update passwall_packages passwall_luci
-          # unzip 为官方 feed 包（非 passwall feed），随官方 install -a 建链；
-          # 烤入动机与隐性依赖审计见 .config unzip 段（App Update 解 xray zip 唯一依赖）
-          ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
-      - name: Apply config (repo root .config)
-        run: cp .config openwrt/.config
-
-      # 把仓库根 files/ 目录烤进 rootfs（OpenWrt 用 $(TOPDIR)/files 自动包含）：
-      # 源码证据 include/image.mk 的 target-dir-% 规则末尾：
-      #   $(call prepare_rootfs,$(mkfs_cur_target_dir),$(TOPDIR)/files)
-      # 预置内容（run #12 增补 rc.local 后共四份）：
-      #   files/etc/uci-defaults/99-rax3000m-custom —— LAN IP=192.168.3.1/24
-      #     （2026-12-05 定编）、apk 源切清华 + 过滤历史 passwall feed 行（25.12 默认
-      #     apk，源文件是 /etc/apk/repositories.d/distfeeds.list）、时区、
-      #     chrony 接管 NTP、无线默认开启、dropbear 解绑接口；
-      #   files/etc/uci-defaults/zz-rax3000m-passwall —— PassWall geo 源预置，
-      #     基础镜像阶段首启自适应跳过（配置不存在则 exit 0 自删），装包后靠 rc.local 生效；
-      #   files/etc/sysctl.d/99-rax3000m-tuning.conf —— BBR + fq_codel qdisc
-      #     （2026-12-08 run#19 实机核验修正：无 kmod-sched-cake，写 cake 会 ENOENT
-      #     且 busybox sysctl -p 首错即中止后续全部行，qdisc 行已移文件末尾；
-      #     /etc/init.d/sysctl 依次读 /etc/sysctl.d/*.conf 与 sysctl.conf）；
-      #   files/etc/rc.local —— dnsmasq/network 时序护栏（等 br-lan 就绪后重启
-      #     dnsmasq 一次）+ PassWall geo 更新源幂等预置（后装包场景每次开机生效）。
-      # mkdir+cp 保证 openwrt/files 已存在时也能合并。
-      - name: Apply rootfs overlay files
-        run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
-
-      # mzwrt 同款钉线，2026-12-08 修正（对照 mzwrt-25-12 rax3000m-openwrt.yml
-      #   第 128-156 行）。依据：上游 Config.in 的 OPENSSL_ENGINE 是 `default y`，
-      #   每次 make defconfig 都会回填；run#14 一次钉线失败，run#15 漏了
-      #   【第二次 defconfig 之后的 sed】导致 Verify 步红。
-      #   run#16 实测新形态：二次 defconfig 后符号行【整行消失】（既非 =y/=m，
-      #   也非注释行），sed 匹配不到 → 改为「删掉该符号所有既有行 + 唯一写入注释行」，
-      #   一次性覆盖回填 / 行消失 / 重复行三种形态；两道门禁统一为肯定式
-      #   `^# SYM is not set$`，消除否定式复验把「行消失」误判为「钉线成功」的窗口。
-      #   铁律：最后一次写 .config 的必须是钉线循环，之后不能再跑 defconfig。
-      #   同时照 mzwrt 把 kmod-cryptodev / kmod-crypto-user 列入黑名单，从内核
-      #   模块源头绕开 /dev/crypto 路径（本 .config 无对应依赖，安全）。
-      - name: Defconfig (two-pass pin)
-        working-directory: openwrt
+      - name: Load N1 Layer 0 config + files overlay
         run: |
-          set -euo pipefail
-          blacklist=(
-            CONFIG_OPENSSL_ENGINE
-            CONFIG_PACKAGE_kmod-cryptodev
-            CONFIG_PACKAGE_kmod-crypto-user
-          )
-          make defconfig
-          # 统一形态：删掉该符号的所有既有行（=y/=m/注释/重复行），只写一行注释。
-          # run#16 实证 defconfig 可能让符号整行消失，单靠 sed 改写会静默失效。
-          for sym in "${blacklist[@]}"; do
-            sed -i "/^${sym}=/d; /^# ${sym} is not set$/d" .config
-            echo "# ${sym} is not set" >> .config
-          done
-          make defconfig
-          for sym in "${blacklist[@]}"; do
-            sed -i "/^${sym}=/d; /^# ${sym} is not set$/d" .config
-            echo "# ${sym} is not set" >> .config
-            # 肯定式断言：与 Verify 步同判据，杜绝「行消失被误判为钉线成功」
-            if ! grep -q "^# ${sym} is not set$" .config; then
-              echo "::error::${sym} 钉线失败：最终形态不是注释行（上游/feed 漂移或 Kconfig select 强制），需人工评估"
-              grep -E "^${sym}=|^# ${sym} is not set" .config || true
-              exit 1
-            fi
-            # 重复行会让后续 make 读到歧义状态，必须唯一
-            [ "$(grep -c "^# ${sym} is not set$" .config)" -eq 1 ] \
-              || { echo "::error::${sym} 出现重复注释行"; exit 1; }
-            echo "OK pin: ${sym}"
-          done
-
-      # 防呆：defconfig 若静默丢弃设备符号（例如缺少 TARGET_MULTI_PROFILE=y），
-      # 构建会回退到 filogic 默认机型 openwrt_one——白白浪费 3.5 小时。
-      # 这里在 1 分钟内快速失败，避免再次产出「机型错误」的固件。
-      # run #12 校验集（2026-12-05 随瘦镜像调整）：
-      #   1) 设备符号 cmcc_rax3000m——防 profile 回退；
-      #   2) luci=y——瘦镜像新增烤入（web 界面）；
-      #   3) dnsmasq-full=y——nftset 支持，且避免后续运行时装代理时的 dnsmasq 包替换；
-      #   4) USE_APK——apk 模式下 base-files 才生成 /etc/apk/repositories.d/distfeeds.list，
-      #      换源脚本的 sed 目标依赖该文件存在；
-      #   5) kmod-tcp-bbr——裸内核符号会被 defconfig 静默丢弃，必须 kmod 包；
-      # 2026-12-08 撤出：原第 6) 项 luci-app-passwall=m / v2ray-geoip=m 门禁随
-      #   PassWall 构建一并移除；基础镜像阶段不再产出 passwall-apk artifact。
-      # 2026-12-06 增补：主路由身份烤入项（对比文档 §六 四问拍板）ddns/upnp。
-      # 2026-12-07 增补（kit 重构）：TARGET_ROOTFS_INITRAMFS——Flash-NAND kit 的
-      #   recovery 件（initramfs-recovery.itb）产出前提。mediatek 因 USES_INITRAMFS
-      #   默认 =y（源码 config/Config-images.in），无需在 .config 显式写；此项把
-      #   「上游默认漂移 → recovery 缺件」从 3.5h 后的收集步提前到 1 分钟内暴露。
-      # 2026-12-08 增补（MTK 优化集）：kmod-nft-offload（hw offload 的 flowtable
-      #   内核支撑）+ OPENSSL_ENGINE 显式锁定关闭（MTK /dev/crypto 不稳路径规避）。
-      - name: Verify target device
-        working-directory: openwrt
-        run: |
-          grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y' .config \
-            || { echo '::error::设备符号丢失：defconfig 未识别 RAX3000M（检查 TARGET_MULTI_PROFILE=y 与 DEVICE 行），已回退到默认机型 openwrt_one'; exit 1; }
-          echo 'OK: 设备符号 = cmcc_rax3000m'
-          grep -q '^CONFIG_PACKAGE_luci=y' .config \
-            || { echo '::error::luci 丢失：瘦镜像必须烤入 web 界面（检查 .config 的 luci 段）'; exit 1; }
-          echo 'OK: luci 已选（web 界面烤入）'
-          grep -q '^CONFIG_PACKAGE_dnsmasq-full=y' .config \
-            || { echo '::error::dnsmasq-full 丢失：nftset 支持（后续装代理需要），且烤入可避免运行时 dnsmasq 包替换中断 DNS'; exit 1; }
-          echo 'OK: dnsmasq-full 已选'
-          grep -q '^CONFIG_USE_APK=y' .config \
-            || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
-          echo 'OK: USE_APK=y（apk 包管理器）'
-          # 2026-11-29 增补：内核类优化必须走 kmod 包（裸 CONFIG_TCP_CONG_BBR 等
-          # 裸符号不是 buildroot Kconfig 符号，会被 defconfig 静默丢弃）。
-          grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
-            || { echo '::error::kmod-tcp-bbr 丢失：BBR 必须用 kmod 包启用（裸内核符号会被 defconfig 丢弃），检查包名拼写'; exit 1; }
-          echo 'OK: kmod-tcp-bbr（BBR 内核模块）'
-          # 2026-12-10 反转：ip-full 烤入（luci-app-passwall LUCI_DEPENDS 含
-          #   +ip-full，与 ip-tiny world 冲突；12-09 运行时装机实证 apk del ip-tiny
-          #   才能装 app）。ip-tiny 仍在 apk 构建清单（DEFAULT 注入降级 =m 机制），
-          #   但不得进镜像（=y）。
-          grep -q '^CONFIG_PACKAGE_ip-full=y' .config \
-            || { echo '::error::ip-full 丢失：luci-app-passwall 烤入路线必需（LUCI_DEPENDS +ip-full，与 ip-tiny world 冲突）'; exit 1; }
-          grep -q '^CONFIG_PACKAGE_ip-tiny=y' .config \
-            && { echo '::error::ip-tiny 被烤入 =y：与 ip-full 共享虚拟包 ip，world 冲突（2026-12-10 已反转，检查 .config CLI 精简段）'; exit 1; } || true
-          echo 'OK: ip-full（app 烤入路线，ip-tiny 已让路）'
-          grep -q '^CONFIG_PACKAGE_ddns-scripts=y' .config \
-            || { echo '::error::ddns-scripts 丢失：主路由身份烤入项（DDNS 远程生命线，重刷丢失=失联窗口）'; exit 1; }
-          echo 'OK: ddns-scripts 已选（主路由烤入）'
-          grep -q '^CONFIG_PACKAGE_miniupnpd-nftables=y' .config \
-            || { echo '::error::miniupnpd-nftables 丢失：主路由身份烤入项（烤入≠运行，99-custom 默认关）'; exit 1; }
-          echo 'OK: miniupnpd-nftables 已选（主路由烤入，默认关）'
-          grep -q '^CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config \
-            || { echo '::error::TARGET_ROOTFS_INITRAMFS 未生效：initramfs-recovery.itb（kit 的 recovery 件）不会产出。mediatek 默认 y，此项变红 = 上游默认漂移，需在 .config 显式补写'; exit 1; }
-          echo 'OK: TARGET_ROOTFS_INITRAMFS（recovery 件产出前提）'
-          grep -q '^CONFIG_PACKAGE_kmod-nft-offload=y' .config \
-            || { echo '::error::kmod-nft-offload 丢失：flow_offloading_hw（MT7981 PPE 硬件 NAT）没有 flowtable 内核支撑，MTK 硬件转发不会生效'; exit 1; }
-          echo 'OK: kmod-nft-offload（MTK 硬件转发内核支撑）'
-          # 2026-12-08 晚二次审计定案三件缺口烤入；2026-12-10 反转：app + i18n
-          #   一并烤入（passwall_luci 钉版 7b42a315 = tag 26.12.1-1）——页面可装性
-          #   实测 app 是第三方签名 apk，LuCI 软件页拒装（UNTRUSTED signature），
-          #   是重刷恢复路径唯一无法页面化的步骤。
-          #   官方 feed 无 chinadns-ng/dns2socks/tcping（run#19 实机 apk 依赖解析
-          #   实证）；geo 官方 feed 有（net/v2ray-geodata）但不烤（重刷后 LuCI 软件
-          #   页官方源直装已实测；烤入快照会静默过时）。
-          grep -q '^CONFIG_PACKAGE_chinadns-ng=y' .config \
-            || { echo '::error::chinadns-ng 丢失：官方 feed 无此包，不烤入则 PassWall DNS 分流缺件'; exit 1; }
-          echo 'OK: chinadns-ng（DNS 分流小件烤入）'
-          grep -q '^CONFIG_PACKAGE_dns2socks=y' .config \
-            || { echo '::error::dns2socks 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖'; exit 1; }
-          echo 'OK: dns2socks（烤入）'
-          grep -q '^CONFIG_PACKAGE_tcping=y' .config \
-            || { echo '::error::tcping 丢失：官方 feed 无此包，且是 luci-app-passwall 的 .apk 清单硬依赖'; exit 1; }
-          echo 'OK: tcping（烤入）'
-          # 2026-12-10 烤入反转的核心门禁：app + i18n 必须在镜像内
-          grep -q '^CONFIG_PACKAGE_luci-app-passwall=y' .config \
-            || { echo '::error::luci-app-passwall 丢失：2026-12-10 定案烤入（第三方签名 apk 软件页拒装，是重刷恢复路径唯一无法页面化的步骤；检查 passwall_luci feed 与 .config）'; exit 1; }
-          echo 'OK: luci-app-passwall（烤入，重刷即得页面恢复路径）'
-          grep -q '^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y' .config \
-            || { echo '::error::luci-i18n-passwall-zh-cn 丢失：与 app 同签名同拒装，必须随 app 一并烤入'; exit 1; }
-          echo 'OK: luci-i18n-passwall-zh-cn（烤入）'
-          # 2026-12-10 新增：INCLUDE_ 组件必须全 off（aarch64 上 SingBox/Xray 等
-          #   default y 会 select 官方 sing-box/xray-core 包 → kmod-inet-diag 死路；
-          #   其余组件拉入不需要的核心与攻击面）。逐项断言防上游 default 漂移。
-          for sym in Geoview SmartDNS Haproxy Hysteria NaiveProxy \
-                     Shadowsocks_Rust_Client Shadowsocks_Rust_Server \
-                     ShadowsocksR_Libev_Client ShadowsocksR_Libev_Server \
-                     Shadow_TLS Simple_Obfs SingBox V2ray_Geodata \
-                     V2ray_Plugin Xray Xray_Plugin; do
-            grep -q "^# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${sym} is not set$" .config \
-              || { echo "::error::INCLUDE_${sym} 未钉 off：aarch64 default y 会 select 对应核心/组件（SingBox/Xray 还会拖 kmod-inet-diag 死路），检查 .config INCLUDE_ 段"; exit 1; }
-          done
-          echo 'OK: INCLUDE_ 组件全 off（16 项，防 default y 漂移）'
-          # 透明代理组件口径：Nftables_TP=fw4 下 default y 保留（select 轻量
-          #   ipt2socks ~26KB + kmod 系底座已有，无增量）；Iptables_TP=fw4 下
-          #   default n 无需钉，但被回填 =y 即异常（会拖 iptables 全家桶）。
-          grep -q '^CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=y' .config \
-            && { echo '::error::Iptables_Transparent_Proxy 被回填 =y：fw4 系统应走 Nftables_TP，Iptables_TP 会拖 iptables 全家桶'; exit 1; } || true
-          echo 'OK: 透明代理组件 = Nftables_TP（fw4 default）'
-          # 2026-12-10 run#22 实证补门禁：ipt2socks 必须在最终 .config（Nftables_TP
-          #   select 项）。feeds install 漏建 symlink 时 select 静默忽略（无报错、
-          #   config.buildinfo 无行、镜像无包），此门禁兜住该路径。
-          grep -q '^CONFIG_PACKAGE_ipt2socks=y' .config \
-            || { echo '::error::ipt2socks 丢失：Nftables_TP 组件 select 项未生效——feeds install 漏建 symlink 或组件未选（run#22 实证静默忽略机制）'; exit 1; }
-          echo 'OK: ipt2socks（Nftables_TP select 项在位）'
-          # 2026-12-10 增补：USB 存储驱动烤入锚（运行时渠道不可得——官方 feed 无
-          #   kmod 供体且 ABI 失配，见 .config USB 段注释；U 盘插测实证缺驱动无 /dev/sd*）
-          grep -q '^CONFIG_PACKAGE_kmod-usb-storage=y' .config \
-            || { echo '::error::kmod-usb-storage 丢失：USB 存储驱动无法运行时装（官方 feed 无 kmod + ABI 失配），烤入是唯一路径'; exit 1; }
-          echo 'OK: kmod-usb-storage（USB 存储烤入锚）'
-          # 2026-12-10 晚增补：unzip 烤入锚——PassWall App Update 解 xray zip 的
-          #   唯一解包工具（api.lua 写死 `command -v unzip`，无 fallback；busybox
-          #   无此 applet）。官方 feed 包，隐性依赖审计唯一烤入项（.config unzip 段）
-          grep -q '^CONFIG_PACKAGE_unzip=y' .config \
-            || { echo '::error::unzip 丢失：App Update 页解 xray zip 唯一工具（api.lua 硬探测无 fallback），缺它则核心页面化渠道死'; exit 1; }
-          echo 'OK: unzip（App Update 解包锚）'
-          # 负向门禁：geo 数据与核心永远不烤（页面可装 / 死路）
-          grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
-            && { echo '::error::geo 数据被烤入：烤入的是会静默过时的静态快照（geo 自动更新默认关闭），白占 ~5.2MB，且给 CI 增加 v2fly release 下载依赖；重刷后 LuCI 软件页官方源直装已实测'; exit 1; } || true
-          grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
-            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（25.12 内核不编，官方全源真空），烤入即带死依赖；核心走 PassWall App Update 页（xray 26.11.9 已全页面实证，run#23 实机）'; exit 1; } || true
-          echo 'OK: geo/核心未烤入（软件页 / App Update 页渠道）'
-          # 2026-12-08 run#17 教训：上游 openssl/Config.in 整体包在
-          #   `if PACKAGE_libopenssl`（第 1 行）… `endif`（第 310 行）内。
-          #   撤出 PassWall 后基础镜像未选 libopenssl → OPENSSL_ENGINE 与
-          #   OPENSSL_WITH_DEPRECATED 两个符号根本不进 .config（run#16 实测 ENGINE
-          #   整行消失；run#17 WITH_DEPRECATED 缺失）。MTK /dev/crypto 规避以
-          #   openssl 存在为前提——没有 openssl 时这组门禁 vacuously true。
-          #   故改为条件式：libopenssl 入选才校验；恢复代理拉入 openssl 后自动启用。
-          if grep -qE '^CONFIG_PACKAGE_libopenssl=(y|m)$' .config; then
-            grep -q '^# CONFIG_OPENSSL_ENGINE is not set$' .config \
-              || { echo '::error::OPENSSL_ENGINE 未锁定关闭（libopenssl 已入选，MTK /dev/crypto 规避必须生效）——符号行缺失或被改写，对照 mzwrt 第 128-156 行'; exit 1; }
-            echo 'OK: OPENSSL_ENGINE 显式关闭（libopenssl 入选，mzwrt 同款）'
-            grep -q '^CONFIG_OPENSSL_WITH_DEPRECATED=y' .config \
-              || { echo '::error::OPENSSL_WITH_DEPRECATED 丢失：libopenssl 入选时 engine-off 必须保留 deprecated API=y 兼容垫（mzwrt 同款）'; exit 1; }
-            echo 'OK: OPENSSL_WITH_DEPRECATED（engine-off 兼容垫，mzwrt 同款）'
-          else
-            echo 'SKIP: 基础镜像未选 libopenssl——OPENSSL_* 符号不在 Config.in 生效范围（if PACKAGE_libopenssl），/dev/crypto 规避无对象；恢复代理后此门禁自动启用'
+          cp .config openwrt/.config
+          if [ -d files ] && [ "$(find files -type f | wc -l)" -gt 0 ]; then
+            mkdir -p openwrt/files
+            cp -a files/. openwrt/files/
+            echo "files/ overlay 已就位：$(find openwrt/files -type f | wc -l) 个文件"
           fi
+
+      # ---------- ② defconfig 两遍钉线 + Verify ----------
+      # 沿用 RAX main 的经验：defconfig 会回填/丢弃符号，最后一次写 .config 的必须是
+      # 钉线动作，之后不能再跑 defconfig。Layer 0 包少，用单遍 defconfig + 肯定式断言。
+      - name: Defconfig
+        working-directory: openwrt
+        run: make defconfig
+
+      - name: Verify target and Layer 0 packages
+        working-directory: openwrt
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          # 目标三符号（armsr 单 DEVICE，无 TARGET_MULTI_PROFILE）
+          grep -q '^CONFIG_TARGET_armsr=y' .config || fail "目标符号丢失：CONFIG_TARGET_armsr"
+          grep -q '^CONFIG_TARGET_armsr_armv8=y' .config || fail "子目标符号丢失：CONFIG_TARGET_armsr_armv8"
+          grep -q '^CONFIG_TARGET_armsr_armv8_DEVICE_generic=y' .config \
+            || fail "设备符号丢失：CONFIG_TARGET_armsr_armv8_DEVICE_generic（回退默认机型会产错 rootfs）"
+          grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y' .config || fail "rootfs.tar.gz 未开启"
+          grep -q '^CONFIG_USE_APK=y' .config || fail "USE_APK 未生效"
+          for p in luci dnsmasq-full chrony luci-app-chrony kmod-tcp-bbr zoneinfo-asia; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config || fail "Layer 0 包丢失：CONFIG_PACKAGE_${p}"
+          done
+          # 负向门禁：Layer 0 不得混入在线升级器/代理核心/容器。
+          # =y 才算烤入；=m 或注释行不算（Layer 0 明确不出现这些包）。
+          for p in luci-app-amlogic luci-app-passwall luci-app-dae dae dockerd docker; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config && fail "Layer 0 负向门禁命中：不应烤入 ${p}"
+          done
+          echo "OK: 目标三符号 + tar.gz + apk + Layer 0 包集齐全，负向清单干净"
 
       - name: Download sources
         working-directory: openwrt
         run: |
           make download -j8
-          # mzwrt 同款收尾：<1KB 残件清理。下载中断留下的残件若混过校验，
-          # 编译期才爆且难定位——直接清掉，OpenWrt 需要时会重新下载。
           find dl -type f -size -1024c -print -delete || true
 
-      - name: Compile
+      # ---------- ③ 编译 rootfs ----------
+      - name: Compile rootfs
         working-directory: openwrt
         run: |
           make -j$(nproc) || make -j1 V=s
+          ROOTFS=( bin/targets/armsr/armv8/*rootfs.tar.gz )
+          [ "${#ROOTFS[@]}" -eq 1 ] && [ -s "${ROOTFS[0]}" ] \
+            || { echo "::error::rootfs.tar.gz 数量=${#ROOTFS[@]} 或为空（检查 armsr 产物名是否漂移）"; exit 1; }
+          echo "OK: rootfs = ${ROOTFS[0]} ($(stat -c%s "${ROOTFS[0]}") bytes)"
+          echo "ROOTFS_PATH=openwrt/${ROOTFS[0]}" >> "$GITHUB_ENV"
 
-      # ============================================================================
-      # Flash-NAND kit 收集（2026-12-07 kit 重构核心，参考 mzwrt「Prepare Firmware」
-      # 收集三步法：curated 目录 + 逐件存在性校验 + 空目录兜底报错）。
-      #
-      # 产物名 = filogic.mk 对 cmcc_rax3000m 的固定产物名（v25.12.6 源码定案）：
-      #   - nand-ddr4-preloader.bin / nand-ddr4-bl31-uboot.fip ← ARTIFACT 定义
-      #   - initramfs-recovery.itb ← KERNEL_INITRAMFS_SUFFIX（无条件产出）
-      #   - squashfs-sysupgrade.itb ← IMAGES 定义（镜像名不含 nand 段）
-      # 同时 = tftp-root 弹药牌同族命名 → kit 文件可对号入座，不改名。
-      # 本机 = NAND + DDR4/512MB（findings 实证），kit 只取 ddr4 两件；
-      # ddr3/emmc 变体留在 bin/targets 不随 kit 发布（刷错 DDR 变体不启动）。
-      # 现役 fip = fip-fit（2821db8d，drive.wrt.moe 1715173329 改版），kit 的 fip 是官方链件，
-      # 仅作官方链弹药归档——README 里明确警告勿顶替 fip-fit 牌。
-      # ============================================================================
-      - name: Collect Flash-NAND kit
+      # ---------- ④ ophub 打包器注入 flippy 内核 ----------
+      - name: Package N1 image (pinned packer + pinned kernel)
+        uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
+        with:
+          openwrt_path: openwrt/bin/targets/armsr/armv8/*rootfs.tar.gz
+          openwrt_board: s905d
+          kernel_repo: ophub/kernel
+          kernel_usage: flippy
+          openwrt_kernel: 6.12.121
+          auto_kernel: false
+          openwrt_ip: 192.168.188.1
+          openwrt_size: 384/2048
+          builder_name: n1min
+
+      - name: Verify packaged image
         run: |
-          OUT=openwrt/bin/targets/mediatek/filogic
-          KIT=flash-nand-kit
+          fail() { echo "::error::$1"; exit 1; }
+          # packer action 把产物放在 $PACKAGED_OUTPUTPATH（.github/actions 缓存目录，不在 workspace）
+          echo "PACKAGED_OUTPUTPATH=$PACKAGED_OUTPUTPATH"
+          IMG=( "$PACKAGED_OUTPUTPATH"/*.img.gz )
+          [ "${#IMG[@]}" -eq 1 ] && [ -s "${IMG[0]}" ] \
+            || { ls -lah "$PACKAGED_OUTPUTPATH"; fail "img.gz 数量=${#IMG[@]} 或为空"; }
+          gzip -t "${IMG[0]}" || fail "img.gz gzip 校验失败"
+          IMG_NAME=$(basename "${IMG[0]}")
+          echo "$IMG_NAME" | grep -q 's905d' || fail "镜像名不含 s905d：$IMG_NAME"
+          echo "$IMG_NAME" | grep -q 'k6.12.121' || fail "镜像名内核版本不是 6.12.121：$IMG_NAME（检查 auto_kernel 是否误浮）"
+          echo "IMG_PATH=${IMG[0]}" >> "$GITHUB_ENV"
+          echo "IMG_NAME=$IMG_NAME" >> "$GITHUB_ENV"
+          echo "IMG_SHA256=$(sha256sum "${IMG[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "OK: 镜像 $IMG_NAME 非空 + gzip -t 通过 + sha256 已记"
+
+      # ---------- ⑤ N1 flash kit 归档 ----------
+      - name: Collect N1 flash kit
+        run: |
+          set -e
+          OUT=openwrt/bin/targets/armsr/armv8
+          KIT=n1-flash-kit
           mkdir -p "$KIT"
 
-          FILES=(
-            openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-preloader.bin
-            openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb
-            openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
-            openwrt-mediatek-filogic-cmcc_rax3000m-nand-ddr4-bl31-uboot.fip
-          )
-          for f in "${FILES[@]}"; do
-            test -s "$OUT/$f" || { echo "::error::kit 缺件：$f 不存在或为空（对照 filogic.mk 产物名检查上游是否改名）"; ls -lah "$OUT"; exit 1; }
-            cp "$OUT/$f" "$KIT/"
-          done
-          echo 'OK: 三件套 + 官方链 fip 四件齐'
+          # 主镜像（从 packer 输出目录拷回 kit）
+          cp "$IMG_PATH" "$KIT/$IMG_NAME"
 
-          # 溯源件（归档原则：可刷镜像 + manifest + sha256sums + config.buildinfo；
-          # feeds.buildinfo 附带——记录实际使用的 feed commit；官方 + passwall_packages 钉版）。
-          # v25.12.6 include/image.mk:339 Image/Manifest 把清单写成
-          #   $(BIN_DIR)/$(IMG_PREFIX)$(if $(PROFILE_SANITIZED),-$(PROFILE_SANITIZED)).manifest
-          # multi-profile 下 PROFILE 为空则无设备后缀（如 openwrt-mediatek-filogic.manifest），
-          # 上游已无裸 manifest 文件（run#18 实证：四件固件齐、唯独 manifest 缺失而红）。
-          # 用 glob 兼容两种命名，再统一复制为 manifest，保持 kit 文档/历史归档格式一致。
+          # rootfs 原料（溯源用，注：不含 flippy 内核）
+          ROOTFS=( "$OUT"/*rootfs.tar.gz )
+          [ "${#ROOTFS[@]}" -eq 1 ] && [ -s "${ROOTFS[0]}" ] \
+            || { echo "::error::rootfs 原料数量=${#ROOTFS[@]}"; exit 1; }
+          cp "${ROOTFS[0]}" "$KIT/$(basename "${ROOTFS[0]}")"
+
+          # 溯源件：manifest 用 glob 归一化（v25.12.6 产物名 openwrt-25.12.6-armsr-armv8.manifest）
           MANIFESTS=( "$OUT"/*.manifest )
-          # 无匹配时 bash glob 退化为字面量（数量仍为 1），故必须同时校验 -f
           [ "${#MANIFESTS[@]}" -eq 1 ] && [ -f "${MANIFESTS[0]}" ] \
-            || { echo "::error::溯源件 *.manifest 数量=${#MANIFESTS[@]} 或文件不存在（应为 1 份），无法确认属于 cmcc_rax3000m"; ls -lah "$OUT"; exit 1; }
+            || { echo "::error::溯源件 *.manifest 数量=${#MANIFESTS[@]}（应为 1）"; ls -lah "$OUT"; exit 1; }
           cp "${MANIFESTS[0]}" "$KIT/manifest"
-          # 其余三件为上游固定名（v25.12.6 Makefile:115/121/125），无命名漂移风险
           for f in sha256sums config.buildinfo feeds.buildinfo; do
-            test -e "$OUT/$f" || { echo "::error::溯源件缺失：$f"; exit 1; }
+            test -s "$OUT/$f" || { echo "::error::溯源件缺失或为空：$f"; exit 1; }
             cp "$OUT/$f" "$KIT/"
           done
-          echo 'OK: 溯源件四份齐（manifest 由 *.manifest 归一化）'
 
-          # kit 自身指纹（先于 README 生成，避免自含；GNU sha256sum 格式）
-          ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
+          # build-info.txt：把全部构建坐标写死，供日后复现/定责
+          cat > "$KIT/build-info.txt" <<EOF
+# N1 S905D 旁路由固件构建坐标
+build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+run_number=${GITHUB_RUN_NUMBER}
+run_id=${GITHUB_RUN_ID}
+runner=${RUNNER_OS} / ${{ runner.arch }}
+rootfs_source=openwrt/openwrt
+rootfs_tag=${OPENWRT_TAG}
+rootfs_commit=${OPENWRT_COMMIT}
+target=armsr/armv8/generic
+kernel_release=ophub/kernel kernel_flippy
+kernel_version=${KERNEL_VER} (injected by packer; rootfs built against 6.12.112)
+packer=ophub/amlogic-s9xxx-openwrt
+packer_commit=${PACKER_REF}
+packer_args=board=${BOARD} size=${ROOTFS_PARTSIZE} ip=${LAN_IP} auto_kernel=false builder=${BUILDER}
+actions=actions/checkout@v4, actions/upload-artifact@v4
+image_name=${IMG_NAME}
+image_sha256=${IMG_SHA256}
+EOF
 
-          # README = 仓库内模板 + 构建信息头（模板可 review，workflow 不写长 heredoc）
+          # kit 自指纹：先于 README 生成，避免自引用
+          ( cd "$KIT" && sha256sum *.img.gz *.tar.gz > kit-sha256sums.txt )
+
+          # README = 仓库模板 + 构建头（精简产物说明，无研究过程）
           {
-            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（OpenWrt v25.12.6，commit ${GITHUB_SHA:0:7}，$(date -u +%Y-%m-%d)）"
+            echo "# N1 S905D minimal kit —— run ${GITHUB_RUN_NUMBER}（openwrt ${OPENWRT_TAG} / kernel ${KERNEL_VER} / commit ${OPENWRT_COMMIT:0:7}）"
             echo
-            cat .github/flash-nand-kit-README.md
+            cat .github/n1-flash-kit-README.md
           } > "$KIT/README.md"
 
           echo "=== kit 清单 ==="
           ls -lah "$KIT"
 
-      # 瘦镜像体积门禁（run #12 新增，2026-12-09 口径重定；文件头注详证）：
-      # - sysupgrade.itb ≤28MB 是风险规避纪律，非精确物理边界——体积级联观测
-      #   （22.56/28.25 MiB 正常、48/65 MB 未生效），32MiB 数字来自 bl-mt798x
-      #   issue #153 他人串口日志的内存布局推导，非本项目源码常量、非标定阈值。
-      #   预算 ~20MB：超 28MB 警告、超 29MB 直接失败。
-      # - initramfs-recovery.itb 从 RAM 引导（512MB 实机）：22.56MiB（mzwrt 24.10）
-      #   实证可用、48MB 全量加载越界（issue #153 同类现象）——超 24MB 警告、超 30MB 失败。
-      - name: Firmware size gate
-        run: |
-          SYSCFG_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
-          REC_ITB=flash-nand-kit/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb
-          SZ=$(stat -c%s "$SYSCFG_ITB"); MB=$((SZ / 1048576))
-          echo "sysupgrade.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>28MB, fail>29MB (风险规避线，非精确边界)"
-          if [ "$MB" -gt 29 ]; then echo "::error::sysupgrade ${MB}MB 超过 29MB 硬上限（超出体积预算），检查 .config 是否混入大包"; exit 1; fi
-          if [ "$MB" -gt 28 ]; then echo "::warning::sysupgrade ${MB}MB 已超 28MB 风险线，建议瘦身"; fi
-          SZ=$(stat -c%s "$REC_ITB"); MB=$((SZ / 1048576))
-          echo "initramfs-recovery.itb: ${MB}MB ($SZ bytes)  —— 门禁: warn>24MB, fail>30MB (RAM 装载预算，22.6MB 实证可用 / 48MB 越界)"
-          if [ "$MB" -gt 30 ]; then echo "::error::recovery ${MB}MB 超过 30MB 硬上限（RAM 装载越界风险）；检查是否误开大包烤入"; exit 1; fi
-          if [ "$MB" -gt 24 ]; then echo "::warning::recovery ${MB}MB 已超 24MB 警戒线（逼近 22.6MiB 实证值之外的越界区）"; fi
-
-      - name: Upload Flash-NAND kit artifact
+      - name: Upload N1 flash kit artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rax3000m-flash-nand-kit
-          path: flash-nand-kit/
+          name: n1-s905d-minimal-kit
+          path: n1-flash-kit/
           retention-days: 90
           if-no-files-found: error

@@ -1,0 +1,27 @@
+本 kit 为 OpenWrt v25.12.6 armsr/armv8 rootfs + flippy 6.12.121 内核，
+经 ophub 打包器生成的斐讯 N1（S905D）旁路由固件。构建管线：`noisyle/rax3000m-build`（n1-s905d-minimal 分支）。
+
+## 文件清单与用途
+
+| 文件 | 角色 | 用途 |
+|---|---|---|
+| `openwrt_official_amlogic_s905d_k6.12.121_*.img.gz` | 系统镜像（bootfs + rootfs 完整磁盘镜像） | U 盘启动验证 / openwrt-ddbr 安装到 eMMC；首启 LAN 192.168.188.1 |
+| `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz` | 官方 rootfs 原料（注入内核前） | 溯源/复现：打包器输入件，不含 flippy 内核，不可直接刷机 |
+| `build-info.txt` | 构建坐标 | 源码 tag/commit、内核版本、packer commit、action 版本、镜像 sha256 |
+
+## 使用注意
+
+- **旁路由拓扑**：单 eth0，LAN 192.168.188.1，网关指向上游 192.168.188.254；客户端网关/DNS 需指向 N1。
+- **U 盘先行**：先在 U 盘验证，确认节点/DNS/转发闭环后再写 eMMC。
+- **刷前备份**：eMMC 先 `openwrt-ddbr` 备份；factory 分区（无线校准）勿动。
+- **不动 bootloader**：本 kit 不含、也不替换 u-boot；在线升级器未烤入（artifact-only 纪律）。
+- **内核版本口径**：镜像跑 6.12.121（flippy），rootfs 原料自带 6.12.112 模块已被打包器剔除。
+
+## 溯源件
+
+| 文件 | 说明 |
+|---|---|
+| `manifest` / `sha256sums` / `config.buildinfo` / `feeds.buildinfo` | OpenWrt 构建原生溯源件：`sha256sums` 覆盖 bin/targets 全量，`feeds.buildinfo` 记录实际使用的 feed commit |
+| `kit-sha256sums.txt` | kit 内固件文件指纹（GNU sha256sum 格式，kit 目录内 `sha256sum -c` 校验） |
+
+构建参数：OpenWrt v25.12.6 + 仓库根 `.config` + `files/` overlay + ophub packer（坐标见 build-info.txt；commit / run 号见标题行）。

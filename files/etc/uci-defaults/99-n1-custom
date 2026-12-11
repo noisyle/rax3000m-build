@@ -1,0 +1,80 @@
+#!/bin/sh
+# 斐讯 N1 旁路由首启预置（firstboot 执行一次后自删）。设计见 docs/n1-build-design.md。
+#
+# 拓扑口径（现役 N1 实测，docs/n1-current-state.md）：
+#   - N1 单 eth0，LAN 192.168.188.1/24；上游主路由 192.168.188.254
+#   - N1 继续发 DHCP，网关/DNS 指向 N1 自身（旁路由透明接管）
+#   - 不建 WAN、不跑 NAT、eth0 不做 DHCP client
+#   - DNS 链 / 代理方案 Layer 1 待定，本脚本不注入 dnsmasq 上游或代理配置
+#
+# 机制（OpenWrt 25.12 源码级，同 RAX main 已验证）：
+#   - 经源码根 files/ 烤进 rootfs 的 /etc/uci-defaults/
+#   - /etc/init.d/boot 的 uci_apply_defaults() 在子 shell 中 source 本脚本；
+#     exit 0 只退子 shell，uci commit 由外层统一执行，此处不 commit。
+#   - 返回 0 才会被删除；非 0 下次开机重试。
+
+# 1) LAN = 192.168.188.1/24（必须同时写 netmask，防 config_generate 的 CIDR 内联
+#    形式被纯 IP 覆盖后丢前缀 -> netifd 按 /32 -> dnsmasq DHCP 静默失效）
+uci set network.lan.ipaddr='192.168.188.1'
+uci set network.lan.netmask='255.255.255.0'
+
+# 2) 默认路由走上游主路由（旁路由自身流量出口；客户端流量不经过此路由转发）
+#    config_generate 默认不生成 route 段，显式建一条；网关必须可达同段 .254。
+uci -q delete network.n1_default_route
+uci set network.n1_default_route=route
+uci set network.n1_default_route.interface='lan'
+uci set network.n1_default_route.target='0.0.0.0'
+uci set network.n1_default_route.netmask='0.0.0.0'
+uci set network.n1_default_route.gateway='192.168.188.254'
+
+# 3) DHCP：沿用现役地址池 192.168.188.2-101 / 12h；不写 dhcp_option '3,...'
+#    —— 让 dnsmasq 下发自身 IP 作网关（=N1），这正是旁路由劫持的关键。
+uci set dhcp.lan.start='2'
+uci set dhcp.lan.limit='100'
+uci set dhcp.lan.leasetime='12h'
+uci -q delete dhcp.lan.dhcp_option
+
+# 4) 旁路由转发：允许 LAN→LAN forward（OpenWrt 默认只放 LAN→WAN；
+#    流量从 eth0 进再从 eth0 出，缺这条客户端出不去）。ip_forward 由 /etc/sysctl.d 兜底。
+uci -q delete firewall.n1_lan_forward
+uci set firewall.n1_lan_forward=forwarding
+uci set firewall.n1_lan_forward.src='lan'
+uci set firewall.n1_lan_forward.dest='lan'
+uci set firewall.n1_lan_forward.family='any'
+
+# 5) apk 源 -> 清华镜像（只在文件存在时替换，缺失则保留官方源，避免 apk 全废）
+APK_SRC=/etc/apk/repositories.d/distfeeds.list
+if [ -f "$APK_SRC" ]; then
+    sed -i 's#https://downloads.openwrt.org#https://mirrors.tuna.tsinghua.edu.cn/openwrt#g' "$APK_SRC"
+    logger -t 99-n1-custom "apk 源已切到清华镜像: $APK_SRC"
+else
+    logger -t 99-n1-custom "警告: 未找到 $APK_SRC，保留默认包源"
+fi
+
+# 6) 时区 + NTP：chrony 接管，停 busybox sysntpd 防双客户端抢时钟。
+#    [ -x ] 防卫（子 shell source，裸命令失败会中断后续行）。
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+if [ -x /etc/init.d/sysntpd ]; then
+    /etc/init.d/sysntpd disable
+    logger -t 99-n1-custom "已停用 busybox sysntpd（NTP 交给 chrony）"
+fi
+
+# 7) chrony 境内对时源（沿 RAX main 2026-12-08 实机选源：aliyun 23-26ms / tencent 40ms；
+#    nsc/tuna/ustc 本网络 UDP 无响应已排除）。iburst 加速冷启动对时。
+uci -q delete chrony.@pool[0]
+uci set chrony.ntp_aliyun=server
+uci set chrony.ntp_aliyun.hostname='ntp.aliyun.com'
+uci set chrony.ntp_aliyun.iburst='1'
+uci set chrony.ntp_aliyun1=server
+uci set chrony.ntp_aliyun1.hostname='ntp1.aliyun.com'
+uci set chrony.ntp_aliyun1.iburst='1'
+uci set chrony.ntp_aliyun2=server
+uci set chrony.ntp_aliyun2.hostname='ntp2.aliyun.com'
+uci set chrony.ntp_aliyun2.iburst='1'
+uci set chrony.ntp_tencent=server
+uci set chrony.ntp_tencent.hostname='time1.cloud.tencent.com'
+uci set chrony.ntp_tencent.iburst='1'
+
+logger -t 99-n1-custom "N1 旁路由首启预置完成（LAN 192.168.188.1 / 网关 .254 / DHCP 2-101）"
+exit 0
