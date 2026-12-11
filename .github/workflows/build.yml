@@ -117,14 +117,71 @@ jobs:
         run: |
           make -j$(nproc) || make -j1 V=s
 
-      - name: Show firmware output
+      # ============================================================================
+      # K2P A2 kit 收集（对齐 RAX main 的 Flash-NAND kit 纪律：curated 目录 +
+      # 逐件校验 + 溯源 + kit 自指纹 + README + 体积闸，只上传 kit 不传原始目录）。
+      #
+      # 与 RAX kit 的差异（设备形态不同，不照搬）：
+      #   - K2P = 16MB NOR，只有 sysupgrade.bin 一个可刷镜像（无 preloader/FIT/recovery）；
+      #   - 多 profile + per-device rootfs 模式下产物名可能带设备后缀也可能不带，
+      #     用 glob 归一化，断言恰好 1 份，避免命名漂移导致误收别的机型；
+      #   - 体积闸用 15744k（15.375MiB，IMAGE_SIZE）作硬上限——超了 OpBoot 写不进，
+      #     14MiB 警告线为经验余量（run#7 精简前 10.69MiB，留足 overlay）。
+      # ============================================================================
+      - name: Collect k2p-a2 kit
         run: |
-          echo "=== firmware output ==="
-          ls -lh openwrt/bin/targets/ramips/mt7621/
+          OUT=openwrt/bin/targets/ramips/mt7621
+          KIT=k2p-a2-minimal-kit
+          mkdir -p "$KIT"
 
-      - name: Upload firmware artifact
+          # 主镜像：sysupgrade.bin 归一化（multi-profile 下命名可能带/不带 phicomm_k2p）
+          # 统一改名为固定名，与 README 模板 / kit 指纹 / 体积闸三处一致（web 上传不挑文件名）。
+          SYS=( "$OUT"/*sysupgrade.bin )
+          [ "${#SYS[@]}" -eq 1 ] && [ -s "${SYS[0]}" ] \
+            || { echo "::error::sysupgrade.bin 数量=${#SYS[@]} 或为空（应为 1 份），检查 mt7621.mk 产物名是否漂移"; ls -lah "$OUT"; exit 1; }
+          SYSNAME=openwrt-ramips-mt7621-phicomm_k2p-squashfs-sysupgrade.bin
+          cp "${SYS[0]}" "$KIT/$SYSNAME"
+          echo "OK: sysupgrade = $(basename "${SYS[0]}") -> $SYSNAME"
+
+          # 溯源件：manifest 用 glob 归一化（multi-profile 命名可能是 openwrt-ramips-mt7621.manifest）
+          MANIFESTS=( "$OUT"/*.manifest )
+          [ "${#MANIFESTS[@]}" -eq 1 ] && [ -f "${MANIFESTS[0]}" ] \
+            || { echo "::error::溯源件 *.manifest 数量=${#MANIFESTS[@]} 或不存在（应为 1 份）"; ls -lah "$OUT"; exit 1; }
+          cp "${MANIFESTS[0]}" "$KIT/manifest"
+          for f in sha256sums config.buildinfo feeds.buildinfo; do
+            test -e "$OUT/$f" || { echo "::error::溯源件缺失：$f"; exit 1; }
+            cp "$OUT/$f" "$KIT/"
+          done
+          echo 'OK: 溯源件四份齐（manifest 由 *.manifest 归一化）'
+
+          # kit 自身指纹（先于 README 生成，避免自含；GNU sha256sum 格式）
+          ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
+
+          # README = 仓库内模板 + 构建信息头（模板可 review，workflow 不写长 heredoc）
+          {
+            echo "# K2P A2 minimal kit —— run ${GITHUB_RUN_NUMBER}（OpenWrt v25.12.6，commit ${GITHUB_SHA:0:7}，$(date -u +%Y-%m-%d)）"
+            echo
+            cat .github/k2p-kit-README.md
+          } > "$KIT/README.md"
+
+          echo "=== kit 清单 ==="
+          ls -lah "$KIT"
+
+      # 16MB NOR 体积闸：IMAGE_SIZE=15744k（15.375MiB）是硬件硬顶，超了 OpBoot 写不进。
+      # 14MiB 警告线为经验余量——run#7 精简前 10.69MiB，留足 rootfs_data overlay。
+      - name: Firmware size gate
+        run: |
+          SYS="k2p-a2-minimal-kit/openwrt-ramips-mt7621-phicomm_k2p-squashfs-sysupgrade.bin"
+          test -s "$SYS" || { echo "::error::kit 主镜像缺失（收集步归一化名与体积闸不一致）"; exit 1; }
+          SZ=$(stat -c%s "$SYS"); KB=$((SZ / 1024)); MB=$((SZ / 1048576))
+          echo "sysupgrade.bin: $SZ bytes ($KB KiB / ${MB}MiB) —— 硬顶 15744 KiB (15.375MiB), warn>14MiB"
+          if [ "$KB" -gt 15744 ]; then echo "::error::sysupgrade ${KB}KiB 超过 IMAGE_SIZE 15744KiB，OpBoot 无法写入"; exit 1; fi
+          if [ "$MB" -gt 14 ]; then echo "::warning::sysupgrade ${MB}MiB 已超 14MiB 经验线，overlay 余量收窄，检查是否混入大包"; fi
+
+      - name: Upload k2p-a2 kit artifact
         uses: actions/upload-artifact@v4
         with:
-          name: k2p-a2-minimal
-          path: openwrt/bin/targets/ramips/mt7621/
+          name: k2p-a2-minimal-kit
+          path: k2p-a2-minimal-kit/
           retention-days: 90
+          if-no-files-found: error
