@@ -11,7 +11,7 @@
 | [k2p-a2-flash-and-layout.md](k2p-a2-flash-and-layout.md) | **分区布局两制式与刷机**：0x50000/0xa0000 互斥铁律、OpBoot 辨识与布局选择、panic 循环抢救记录、恢复手段清单、刷机纪律 | 刷机 / 救砖 / 换布局 |
 | [k2p-a2-firmware-slimming.md](k2p-a2-firmware-slimming.md) | **固件精简**：空间账、可删/不可删项核查方法、24.10 底座评估、kmod 增补、run #8 执行结果、eip93 `=m` kconfig 机制 | 减包 / 换底座 / 加内核模块 |
 | [k2p-a2-shellcrash-mihomo.md](k2p-a2-shellcrash-mihomo.md) | **小内存设备科学上网**：ShellCrash + mihomo 选型与版本锁定、实机测试结论、连通性测试方法论、透明代理前置条件 | 透明代理 / 内存预算 / 节点排障 |
-| [k2p-a2-build-notes.md](k2p-a2-build-notes.md) | **构建工程化与远程运维**：workflow 防呆清单、DTS 覆盖与 rootfs overlay 双通道、预置脚本时序经验、SSH/PowerShell 踩坑、产物验证方法论 | 改构建 / 写预置 / 远程排障 |
+| [k2p-a2-build-notes.md](k2p-a2-build-notes.md) | **构建工程化与远程运维**：workflow 防呆清单、DTS 覆盖与 rootfs overlay 双通道、预置脚本时序经验、SSH/PowerShell 踩坑、产物验证方法论、kit 归档层 | 改构建 / 写预置 / 远程排障 / kit 溯源 |
 
 ## 脱敏说明
 

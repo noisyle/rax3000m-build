@@ -118,3 +118,22 @@ workflow 独立步骤 + 防呆校验（详见 flash-and-layout 文档）。
 `workflow_dispatch` 手动触发（Actions 页 → Run workflow，或 API dispatch）；
 schedule cron 备注在 yml 内未启用（60 天无活动会自动停用，启用前注意）。
 构建耗时 ~2 小时（330 分钟超时上限留余量）。
+
+## 八、kit 归档层（2026-12-11 增加，对齐 RAX main 纪律）
+
+原工作流只「列出 + 原样上传整个 `bin/targets/ramips/mt7621/`」，复现需回查 run
+日志与 commit。现改为 curated kit（artifact 名 `k2p-a2-minimal-kit`），与 RAX
+`flash-nand-kit` 同构：精选 + 断言 + 自指纹 + README + 体积闸。
+
+| 项 | 做法 | 理由 |
+|---|---|---|
+| 主镜像 | glob `*sysupgrade.bin` 断言恰好 1 份，归一化为固定名 `…-phicomm_k2p-squashfs-sysupgrade.bin` | multi-profile + per-device rootfs 下产物名可能带/不带设备后缀；web 上传不挑文件名 |
+| 溯源件 | manifest（`*.manifest` 归一化，断言 1 份）+ sha256sums + config.buildinfo + feeds.buildinfo | 缺一即失败，杜绝「有镜像无包清单」 |
+| 自指纹 | `kit-sha256sums.txt`（`sha256sum openwrt-*`，先于 README 生成避免自含） | kit 目录内 `sha256sum -c` 可独立校验 |
+| README | 仓库内 `.github/k2p-kit-README.md` 模板 + 构建信息头（run/commit/日期） | 只含产物说明：文件清单、布局互斥、刷前备份、首启预置、溯源件；不写研究过程 |
+| 体积闸 | >15744 KiB（IMAGE_SIZE 15.375MiB）失败，>14MiB 警告 | 硬件硬顶；14MiB 经验余量（run#7 精简前 10.69MiB） |
+
+与 RAX kit 的差异是设备形态决定的，不是纪律打折：K2P = 16MB NOR，只有 sysupgrade
+一个可刷镜像，无 preloader/FIT/recovery；布局互斥（0x50000 公版 vs 上游 0xa0000）
+写入 README 使用注意，跨布局仍走 OpBoot `upgrade.html`。文档模板与 workflow 分离，
+改说明不用碰构建逻辑；`diff --check` + shell `bash -n` + 端到端模拟均通过。
