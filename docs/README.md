@@ -1,57 +1,57 @@
-# RAX3000M 固件编译经验文档（脱敏版）
+# N1 旁路由固件编译经验文档（n1-s905d-minimal 分支）
 
-> 本目录沉淀 CMCC RAX3000M NAND 固件在本仓库 `main` 分支的编译、预置、刷机与排障经验。
-> 基座为官方 OpenWrt **v25.12.6**（target `mediatek/filogic`，设备 `cmcc_rax3000m`，apk 包管理），
-> 与 `k2p-a2-minimal` 分支的 16MB NOR / mipsle 路线不同。结论均可在仓库文件、workflow 或构建记录中追溯。
+> 本目录沉淀斐讯 N1（S905D）旁路由固件的编译设计、基座调研与刷机纪律。
+> 分支于 2026-12-11 从 `main` 切出，基座为官方 OpenWrt **v25.12.6** 的 `armsr/armv8/generic` rootfs
+> + `ophub` 打包器注入 flippy 内核 6.12.121，包管理 apk。
+> 与 `main`（RAX3000M，mediatek/filogic，NAND）和 `k2p-a2-minimal`（MT7621，16MB NOR）路线均不同：
+> N1 是"官方 rootfs + 社区内核 + 二次打包"的两段式链路。
+> 结论均可在调研记录与后续 workflow 中追溯；脱敏口径沿用 `main` 分支文档。
 
-## 项目目标（2026-12-08 定稿）
+## 项目目标（2026-12-11 定稿）
 
-**参考 mzwrt（mzwrt-openwrt / 24.10 线 + mzwrt-25-12 / 25.12 线），编译现役 uboot 可刷入的固件，按需精简软件包，集成 MTK 相关优化，最终可运行科学上网；后续尝试更新 bl-mt798x 系 uboot。**
+在保留工程记录（钉版、Verify、溯源 kit、体积/哈希门禁）的前提下，为 N1 旁路由编译极简固件；
+继承现役旁路由拓扑，科学上网方案待定，暂不烤入晶晨宝盒在线升级。
 
 | 目标 | 落地实现 | 状态 |
 |---|---|---|
-| 现役 uboot（fip-fit，drive.wrt.moe 2025-02-08 构建）可刷入 | 瘦镜像 ≤28MiB 纪律（体积级联观测下的风险规避，非精确技术边界），`build.yml` 体积门禁站岗；BL2 保持官方 ddr4 `50aa4a8c` | ✅ **run#19 实机实证**（12.50 MiB，2026-12-08 刷入成功） |
-| 按需精简软件包 | 官方默认包集 + LuCI/中文 + ddns/upnp 烤入；PassWall 构建链路 2026-12-08 撤出，先跑通基础镜像、缩短构建耗时 | ✅ 已实现（run#19 实机验收） |
-| 集成 MTK 相关优化 | sw+hw flow offloading + packet steering（uci-defaults #7）、`kmod-nft-offload`、BBR + cake、conntrack/内存水位 + TCP 窗口 8MB（sysctl，mzwrt 同款）、OpenSSL 引擎层关闭（无 libopenssl 时 vacuously true） | ✅ **run#19 实机验收**（flow 双 1 + steering + nft flowtable + chrony/TUNA 换源） |
-| 最终可运行科学上网 | run#19 实机运行时装回 **PassWall 26.12.1 + sing-box 1.14.8** 并通过金标准验收（代理/直连出口 IP 双对比 + google 204，2026-12-08）；run#20 起只烤 app 清单缺口三件（chinadns-ng/dns2socks/tcping，passwall_packages 钉版 feed 供料），geo/ipt2socks/app/核心运行时（配方与四坑见 `rax3000m-proxy-integration.md` §七）；**2026-12-09 实机复核七项全通过**（无 geo/ipt2socks 冷启动代理正常、geo 官方源直装、规则更新链路、App Update 下载链路，见该文档 §七 实测表；另修正「geo 会被每日更新覆盖」的旧论据） | ✅ **2026-12-09 实机复核完成** |
-| 后续尝试更新 bl-mt798x 系 uboot | 预编译备件已入库 `download/bl-mt798x-20241115/`（754,817 B，`666bd804…`，未刷入）；换装通道与铁律见其 README；自构建路线 `uboot.yml` | ⏸ 备件就位，待串口在位实测 |
-
-参考来源与差异结论见 `rax3000m-flash-and-upgrade.md` §八、mzwrt 双仓库对比记录（git log 2026-12-07/08）。
+| 基座与 RAX 同源、可复现 | 官方 `v25.12.6` tag + `armsr/armv8/generic` tar.gz；packer 钉 commit `57230c29`；内核钉 `6.12.121`、`auto_kernel: false` | ✅ 设计定稿 |
+| 旁路由拓扑沿用现役 | `192.168.188.1/24`，网关指向 N1 自身，默认路由 `.254`，两条静态路由，无 WAN/NAT | ✅ 设计定稿 |
+| 极简包集 | Layer 0 仅 luci / dnsmasq-full / chrony / BBR；无 docker / dae / passwall / geo / 在线升级 | ✅ 设计定稿 |
+| 工程纪律继承 | defconfig 两遍钉线、正向 Verify、kit 溯源件、镜像 sha256、artifact-only | ✅ 设计定稿 |
+| 科学上网 | 候选见 `n1-proxy-options.md`；默认倾向 PassWall + xray（与 RAX main 同款） | ⏸ 待定稿 |
+| workflow / .config / files 落地 | 见 `n1-build-design.md` 待办清单 | ⏸ 未开工 |
+| 首次 U 盘实测 → eMMC | 见 `n1-flash-runbook.md` | ⏸ 未开工 |
 
 ## 文档索引
 
 | 文档 | 内容 | 适用场景 |
 |---|---|---|
-| [build-troubleshooting.md](build-troubleshooting.md) | **构建失败排查最佳实践**：同版本同布局项目对照法（mzwrt）、OPENSSL_ENGINE 钉线案例、feed 钉版语法、门禁清单 | CI 红灯 / 改构建前 / 复盘失败 |
-| [rax3000m-build-notes.md](rax3000m-build-notes.md) | **构建流水线与防呆**：workflow 步骤、apt 加固、feeds、defconfig 校验、rootfs overlay、产物与溯源 | 改构建 / 查 CI 失败 / 理解 defconfig |
-| [rax3000m-package-selection.md](rax3000m-package-selection.md) | **包选择解读**：PassWall/xray、apk、geo、chrony、BBR/cake、LuCI 中文化、为什么不做 K2P 式精简 | 增删包 / 换 feed / 审计 .config |
-| [rax3000m-flash-and-upgrade.md](rax3000m-flash-and-upgrade.md) | **刷机、升级与回滚**：Flash-NAND kit 产物映射、sysupgrade 纪律、首启预置验收、SHA256 / 90 天归档 | 刷机 / 升级 / 救回旧版本 |
-| [rax3000m-proxy-integration.md](rax3000m-proxy-integration.md) | **PassWall 代理集成**：供给三段演进、烤入/运行时分层、运行时安装配方与四坑、节点参数约定（section 类型 `nodes`）、金标准验证 | 装代理 / 配节点 / 排障 / 切换订阅 |
-| [rax3000m-go-live-runbook.md](rax3000m-go-live-runbook.md) | **主路由上线 Runbook**（2026-12-11 定稿，待执行）：烤入态基线、用户配置恢复清单（B 档）、主路由切换专项（C 档）、无线信道/加密定稿、UPnP+端口转发共存纪律、切换后验收、运维纪律（block umount 教训） | 上线主路由 / 重刷后恢复配置 / 无线调优 |
+| [n1-build-design.md](n1-build-design.md) | **编译设计定稿**：用户五项确认、基座三元组、workflow 骨架、Layer 0 `.config`、首启预置、kit 与 Verify、待办清单 | 建 workflow / 改配置 / 查门禁 |
+| [n1-kernel-lineage.md](n1-kernel-lineage.md) | **内核谱系与打包器原理**：三个版本层次、官方为何不追主线、6.12.119/120/121 差异、flippy 源码来源与修改、RAX/K2P 对照 | 内核选型 / 纠正概念 / 回退决策 |
+| [n1-project-comparison.md](n1-project-comparison.md) | **参考项目对比**：nantayo/N1-OpenWrt 与 Cloud-N1-OpenWrt 的基座、构建链、借鉴边界；四候选基座评估 | 基座选择 / 借鉴判断 |
+| [n1-current-state.md](n1-current-state.md) | **现役状态只读调研**：拓扑、DNS 链、代理参数（脱敏）、软件栈、资源占用、迁移检查清单 | 重刷前对照 / 配置迁移 |
+| [n1-proxy-options.md](n1-proxy-options.md) | **代理方案候选（待定）**：PassWall+xray / dae / 纯 xray 的取舍，跨机型硬约束与验证项 | 方案定稿 / 隐性依赖审计 |
+| [n1-flash-runbook.md](n1-flash-runbook.md) | **刷机纪律预案**：U 盘先行、ddbr 备份、不动 bootloader、三阶段验证、回滚 | 刷机 / 救回 / 内核回退 |
 
 ## 基线速览
 
 | 项 | 值 |
 |---|---|
-| 分支 | `main` |
-| 目标 | `mediatek/filogic`，设备 `cmcc_rax3000m` |
+| 分支 | `n1-s905d-minimal` |
+| 设备 | 斐讯 N1（Amlogic S905D） |
+| 角色 | 旁路由，单 eth0，`192.168.188.1/24` |
+| target | `armsr / armv8 / generic`（只出 rootfs.tar.gz） |
 | 底座 | OpenWrt `v25.12.6`（`git clone --depth 1 -b v25.12.6`） |
-| 包管理 | apk：`CONFIG_USE_APK=y` + `CONFIG_PACKAGE_apk-mbedtls=y` |
-| 关键 profile | `CONFIG_TARGET_MULTI_PROFILE=y`、`CONFIG_TARGET_PER_DEVICE_ROOTFS=y` |
-| 第三方 feed | `passwall_packages`（钉版 `1ad2270`，仅供烤入缺口三件 chinadns-ng/dns2socks/tcping；主 feed 不回，app/核心/geo 走运行时渠道） |
-| 首启 LAN | `192.168.3.1`（2026-12-05 定编） |
-| CI 产物 | artifact `rax3000m-flash-nand-kit`（Flash-NAND 三件套 + 官方链 fip + 溯源件），保留 90 天 |
-| 编译超时 | 330 分钟（GitHub 6 小时硬上限内留余量；实际全量构建约 3.5 小时量级） |
+| 包管理 | apk：`CONFIG_USE_APK=y` |
+| 内核 | ophub/kernel `kernel_flippy` `6.12.121`（`auto_kernel: false`） |
+| 打包器 | `ophub/amlogic-s9xxx-openwrt` @`57230c295951abe0f0cf93e1c9df08e392f6346a` |
+| 分区 | `openwrt_size: 384/2048`，`builder_name: n1min` |
+| 首启 LAN | `192.168.188.1`（打包器 `openwrt_ip`） |
+| 预期 CI 产物 | artifact `n1-flash-kit`（img.gz + rootfs.tar.gz + 溯源件 + build-info），保留 90 天 |
 
 ## 脱敏说明
 
-| 类别 | 处理方式 |
-|---|---|
-| 订阅地址、节点域名、节点凭据（UUID / 密码 / 用户 ID） | 以 `<订阅地址>`、`<节点域名>` 或匿名标签指代 |
-| 节点服务器 IP、节点出口公网 IP、个人宽带公网 IP | 以归属描述指代 |
-| 设备 MAC 地址 | 以 `MAC-LAN` / `MAC-WAN` 指代 |
-| factory 分区（无线校准数据）校验值 | 仅保留前缀 |
-| RFC1918 局域网地址（192.168.x.x） | **保留**——非身份信息，且为复现网络形态所必需 |
-| 自构建固件 SHA256 / Actions run 编号 | **保留**——公开构建产物的核对值与溯源索引 |
-
-完整未脱敏档案（含设备备份校验和、刷机实录全文、固件归档）在本地维护，不随仓库分发；两边结论保持一致。
+沿用 `main` 分支口径：节点域名 / 地址 / 凭据以 `<节点域名>`、`<节点地址>` 指代；
+节点服务器 IP、个人公网 IP 以归属描述指代；MAC 以 `MAC-LAN` 指代。
+RFC1918 局域网地址（192.168.x.x）保留——为复现旁路由拓扑所必需。
+构建产物的 SHA256 与 run 编号保留——作为溯源索引。

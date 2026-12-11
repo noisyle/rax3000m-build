@@ -1,0 +1,149 @@
+# N1 旁路由固件编译设计（n1-s905d-minimal 分支）
+
+> 本分支为斐讯 N1（S905D）旁路由固件的**工程记录与编译基线**，2026-12-11 从 `main` 切出。
+> 基座为 OpenWrt 官方 **v25.12.6** 的 `armsr/armv8/generic` rootfs，内核由 `ophub` 打包器注入 flippy 6.12.121。
+> 目标：继承 `main` 的工程纪律（钉版、Verify、溯源、体积门禁），以极简包集换旁路由可用性；科学上网方案待定。
+> 本文件是设计定稿；现状调研见 `n1-current-state.md`，参考项目对比见 `n1-project-comparison.md`，刷机纪律见 `n1-flash-runbook.md`。
+
+## 用户五项确认（2026-12-11）
+
+| # | 决策项 | 结论 |
+|---|---|---|
+| 1 | 设备角色 | **旁路由**，单 eth0，沿用现役拓扑（N1 `192.168.188.1`，上游主路由 `.254`） |
+| 2 | 基座 | **跟随官方 OpenWrt 25.12**，不跟 fork 分支 |
+| 3 | 包集 | **继承极简思路**，仅引入必要或有明显收益的依赖；科学上网方案待定 |
+| 4 | 晶晨宝盒在线升级 | **暂不考虑**（现役设备从未使用） |
+| 5 | 分支形态 | **单独建立分支**，保留工程记录；分支名 `n1-s905d-minimal` |
+
+## 为什么 N1 是两段式（与 RAX / K2P 的根本差异）
+
+| 环节 | RAX3000M / K2P | N1（本分支） |
+|---|---|---|
+| 官方 target | `mediatek/filogic` / `ramips/mt7621`，设备定义完整 | `armsr/armv8/generic`，面向 Arm SystemReady（EFI）通用机器 |
+| `make` 产物 | 直接产出可刷镜像（`.itb` / `.bin`） | 只产出 `*-rootfs.tar.gz`（纯 rootfs） |
+| 设备内核与引导 | 官方源码树内含设备 DTS / 分区布局 | 官方不提供 S905D 的 dtb、U-Boot、分区布局 |
+| 是否需要二次封装 | 否（buildroot 一步到位） | **是**——需要打包器注入盒子内核、dtb、U-Boot、分区布局 |
+
+官方 `armsr` 只给 userspace。N1 是电视盒子而非 EFI 机器，必须用社区维护的、带盒子驱动与 DTS 的内核，再由打包器把 rootfs 与内核三件套缝合成可写镜像。因此"基座"在 N1 链路上是**三元组**，缺一不可复现。
+
+## 基座三元组（精确钉版）
+
+| 层 | 选择 | 钉版口径 |
+|---|---|---|
+| rootfs | `openwrt/openwrt` tag `v25.12.6` | clone 后记录 `git rev-parse HEAD` |
+| target | `armsr / armv8 / generic` | 只出 `rootfs.tar.gz`，不出EFI/磁盘镜像 |
+| 内核 | `ophub/kernel` `kernel_flippy` 的 `6.12.121.tar.gz` | 固定版本，`auto_kernel: false`；源码树 `unifreq/linux-6.12.y` |
+| 打包器 | `ophub/amlogic-s9xxx-openwrt` | 钉 commit `57230c295951abe0f0cf93e1c9df08e392f6346a`（2026-12-09 main） |
+| Actions | `actions/checkout@v4`、`actions/upload-artifact@v4` | 钉大版本 tag，不用 `@main` |
+
+**内核版本核对：** 官方 v25.12.6 的 armsr 内核是 `6.12.112`，打包器注入 flippy `6.12.121`。二者不是 ABI 失配风险——打包器会先删除 rootfs 自带 `/lib/modules/*`，再从内核包解压 `modules-6.12.121.tar.gz` 注入。Verify 重点是确认最终镜像 `/lib/modules/6.12.121/` 存在且所需 `.ko` 齐全。
+
+**为什么是 6.12.121：** 它包含 `mm/mmu_gather: flush pending references early before the folio limit`（收录为 CVE-2026-143556，High / CVSS 7.0），并回退了一个 hugetlb 重构。回退位依次为 `6.12.120` → `6.12.119`。N1 内核与 rootfs 构建解耦，单独改内核版本**不需要重编 rootfs**。详见 `n1-kernel-lineage.md`。
+
+## Workflow 骨架（规划，尚未落地）
+
+```text
+workflow_dispatch（仅手动）
+  → concurrency 防并发
+  → ubuntu-24.04 + 清盘 + apt 重试
+  → clone v25.12.6（记录 commit）
+  → feeds update/install -a（本阶段无第三方 feed）
+  → cp .config + files/ overlay
+  → defconfig 两遍钉线 + 正向 Verify
+  → make download（清 <1KB 残件）
+  → make -j
+  → 收集 manifest / sha256sums / config.buildinfo / feeds.buildinfo
+  → ophub packer（钉 commit，s905d，6.12.121，auto_kernel=false）
+  → 检查 img.gz 非空 + gzip -t + sha256
+  → 生成 n1-flash-kit（含 build-info.txt / README）
+  → upload-artifact@v4
+```
+
+打包步骤关键参数：
+
+```yaml
+- uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
+  with:
+    openwrt_path: openwrt/bin/targets/armsr/armv8/*-generic-rootfs.tar.gz
+    openwrt_board: s905d
+    kernel_repo: ophub/kernel
+    kernel_usage: flippy
+    openwrt_kernel: 6.12.121
+    auto_kernel: false
+    openwrt_ip: 192.168.188.1
+    openwrt_size: 384/2048
+    builder_name: n1min
+```
+
+- `openwrt_size: 384/2048`：N1 eMMC 空间充裕，给代理/日志留余量；更保守可改 `384/1536`。
+- **不传 `openwrt_files`**：overlay 已在 `openwrt/files/` 完成，避免双重覆盖。
+- **不烤 `luci-app-amlogic`**：按用户第 4 项，无在线升级需求。
+
+## Layer 0 `.config` 基线（代理方案待定前）
+
+```text
+CONFIG_TARGET_armsr=y
+CONFIG_TARGET_armsr_armv8=y
+CONFIG_TARGET_armsr_armv8_DEVICE_generic=y
+CONFIG_TARGET_ROOTFS_TARGZ=y
+
+CONFIG_TARGET_ROOTFS_INITRAMFS=n
+CONFIG_TARGET_ROOTFS_SQUASHFS=n
+CONFIG_TARGET_ROOTFS_EXT4FS=n
+CONFIG_TARGET_ROOTFS_CPIOGZ=n
+
+CONFIG_USE_APK=y
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_dnsmasq-full=y
+CONFIG_PACKAGE_chrony=y
+CONFIG_PACKAGE_kmod-tcp-bbr=y
+```
+
+| 包 | 理由 |
+|---|---|
+| `luci` | 重刷后仍有 Web 恢复路径 |
+| `dnsmasq-full` | nftset 支持，现役 DNS 链底座 |
+| `chrony` | 替代 busybox sysntpd，iburst + 平滑驯服，TLS 证书校验前提 |
+| `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤 |
+
+**Layer 0 明确不烤：** `luci-app-amlogic`、docker/podman/samba/dae/passwall/ssr-plus、geo 数据、代理核心、USB 存储 kmod（确认 USB 启动缺模块再加）、WiFi 相关（旁路由不需要 AP6255）。
+
+代理方案确定后，Layer 1 按 `main` 的隐性依赖审计补：app + i18n + chinadns-ng/dns2socks/tcping/ipt2socks + ip-full + unzip；核心走 App Update 或运行时渠道，不在 Layer 0 预置。
+
+## 旁路由首启预置 `files/etc/uci-defaults/99-n1-custom`
+
+1. `network.lan`：静态 `192.168.188.1/24`，`device=br-lan`，br-lan 只含 `eth0`。
+2. 不创建 WAN，`eth0` 不跑 DHCP client。
+3. `ip_forward=1`；firewall LAN → LAN forward ACCEPT（OpenWrt 默认只放 LAN→WAN，这是现役旁路由关键）。
+4. `dhcp.lan`：启用，地址池 `192.168.188.2–101`，12h；**不写 `dhcp_option=3`**，下发网关 = N1 自身。
+5. DNS：dnsmasq 监听 53，上游留给后续 DNS 链；暂不注入 smartdns 配置。
+6. 默认路由：`192.168.188.254` 写入 `/etc/config/network` 的 route 段；沿用现役两条静态路由（`.199.0/24`、`.177.0/24`）。
+7. apk 源切清华镜像（`/etc/apk/repositories.d/distfeeds.list`）。
+8. 时区 `Asia/Shanghai`，chrony 多源 + iburst。
+9. 注释说明：现役 `/etc/config/{network,dhcp,firewall}` 只作对照，不整文件导入。
+
+## 产物 kit：`n1-flash-kit/`
+
+```text
+openwrt-n1-s905d-<date>.img.gz
+openwrt-armsr-armv8-generic-rootfs.tar.gz
+manifest / sha256sums / config.buildinfo / feeds.buildinfo
+build-info.txt / kit-sha256sums.txt / README.md
+```
+
+`build-info.txt` 必须含：OpenWrt tag + commit、feeds commit、rootfs 内核版本（6.12.112）、注入内核版本（6.12.121）+ kernel release tag、packer commit、action 版本/SHA、`openwrt_size`、`builder_name`、镜像 sha256。
+
+**Verify 门禁：**
+
+- 目标三符号 `CONFIG_TARGET_armsr(_armv8/_DEVICE_generic)=y`
+- `CONFIG_TARGET_ROOTFS_TARGZ=y`、`CONFIG_PACKAGE_luci/dnsmasq-full/chrony=y`、`USE_APK=y`
+- `img.gz` 非空 + `gzip -t`
+- kit 实体文件 sha256 自洽
+- 负向门禁：`luci-app-amlogic` / docker / dae / passwall 不在 Layer 0
+
+## 待办清单（本分支尚未落地）
+
+- [ ] workflow（`workflow_dispatch` only，钉版 packer commit）
+- [ ] `.config` + `files/etc/uci-defaults/99-n1-custom`
+- [ ] 科学上网方案定稿（候选与取舍见 `n1-proxy-options.md`）
+- [ ] 首次 U 盘实测 → eMMC 安装，按 `n1-flash-runbook.md`
