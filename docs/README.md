@@ -28,7 +28,7 @@
 |---|---|---|
 | [n1-build-design.md](n1-build-design.md) | **编译设计定稿**：用户五项确认、基座三元组、workflow 骨架、Layer 0 `.config`、首启预置、kit 与 Verify、待办清单 | 建 workflow / 改配置 / 查门禁 |
 | [n1-kernel-lineage.md](n1-kernel-lineage.md) | **内核谱系与打包器原理**：三个版本层次、官方为何不追主线、6.12.119/120/121 差异、flippy 源码来源与修改、RAX/K2P 对照 | 内核选型 / 纠正概念 / 回退决策 |
-| [n1-project-comparison.md](n1-project-comparison.md) | **参考项目对比**：nantayo/N1-OpenWrt 与 Cloud-N1-OpenWrt 的基座、构建链、借鉴边界；四候选基座评估 | 基座选择 / 借鉴判断 |
+| [n1-project-comparison.md](n1-project-comparison.md) | **参考项目对比**：nantayo/N1-OpenWrt 与 Cloud-N1-OpenWrt 的基座、构建链、借鉴边界；四候选基座评估；§七 `kmod-tcp-bbr` 三方对比与构建失败退路 | 基座选择 / 借鉴判断 / BBR 排障 |
 | [n1-current-state.md](n1-current-state.md) | **现役状态只读调研**：拓扑、DNS 链、代理参数（脱敏）、软件栈、资源占用、迁移检查清单 | 重刷前对照 / 配置迁移 |
 | [n1-proxy-options.md](n1-proxy-options.md) | **代理方案候选（待定）**：PassWall+xray / dae / 纯 xray 的取舍，跨机型硬约束与验证项 | 方案定稿 / 隐性依赖审计 |
 | [n1-flash-runbook.md](n1-flash-runbook.md) | **刷机纪律预案**：U 盘先行、ddbr 备份、不动 bootloader、三阶段验证、回滚 | 刷机 / 救回 / 内核回退 |

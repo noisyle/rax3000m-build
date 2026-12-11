@@ -82,3 +82,43 @@ role:     旁路由，沿用单 eth0 现状
 nantayo 只在"GitHub Actions 云编译骨架"层面更接近（基座同属 OpenWrt 生态、结构相同、旁路由/代理路线），工程纪律层面并不接近。Cloud-N1 版本管理更松，且主动删溯源件。
 
 **结论：不切过去。** 只借局部做法，不替换现有工作流形态。N1 分支继续保留手动触发、钉版、强门禁、artifact-only 口径。nantayo 的每月定时只适合作上游漂移哨兵，对刻意钉版的项目价值低。
+
+## 七、专项：`kmod-tcp-bbr` 兼容性三方对比（2026-12-11 源码核查）
+
+### 风险机理（N1 两段式特有）
+
+rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr 内核（6.12.112）。但 packit 打包时按源码 `public_funcs` 会：
+
+1. `tar --exclude="./lib/modules/*" -xzf "$OPWRT_ROOTFS_GZ"` —— rootfs 自带模块不进镜像；
+2. `rm -rf ./lib/firmware/* ./lib/modules/*` —— 即使进镜像也清空；
+3. 释放 `modules-${KERNEL_VERSION}.tar.gz`（flippy 内核包，本分支为 6.12.121）重建 `/lib/modules`。
+
+因此**最终镜像里的 BBR 模块只来自 flippy 内核包，与 rootfs 是否勾选 kmod 无关**。若 flippy 6.12.121 未把 `tcp_bbr` 编进包（模块或 builtin），`tcp_congestion_control=bbr` 会 ENOENT。这是"声明 vs 实现"的典型分叉：`.config` 写了 `=y` 不等于最终镜像有模块。
+
+### 两个参考仓库的实际处理
+
+| 仓库 | `.config` / `config.sh` | `files/` overlay | 最终 BBR 状态 |
+|---|---|---|---|
+| **nantayo/N1-OpenWrt** | `.config` 中**无** `kmod-tcp-bbr`，也无任何 `tcp_congestion_control` | 仅 `etc/config/{amlogic,network}`，无 sysctl / rc.local | **明确不用**。重心在 dae + eBPF/BTF（`CONFIG_KERNEL_DEBUG_INFO_BTF=y`、`vmlinux-btf-builtin`），不动拥塞控制；兼容性问题不存在 |
+| **huangqian8/Cloud-N1-OpenWrt** | README 写「禁用 Include BBR CCA」；`config.sh` 实为 `# CONFIG_PACKAGE_luci-app-turboacc is not set` + `# ..._INCLUDE_BBR_CCA is not set`，但**单独保留** `CONFIG_PACKAGE_kmod-tcp-bbr=y` | 打包器注入 `99-custom.conf`，内容不含 `tcp_congestion_control=bbr` | **名义保留、实际架空**。裸 kmod 被 packit 删除；`adjust_turboacc_config()` 还强制写 `option bbr_cca '0'`。是否生效完全取决于 flippy 内核包碰巧有什么，项目本身无 sysctl 启用、无存在性断言 |
+
+> Cloud-N1 的 README 声明（禁用 BBR CCA）与 `config.sh` 实现（保留裸 kmod）并不完全一致，但两条路径在 packit 的模块清空机制下都不是有效启用路径——以代码为准的结论是：**该项目没有可靠的 BBR 启用链路**。
+
+### 三方对比与本分支定位
+
+| 维度 | nantayo | Cloud-N1 | 本分支 `n1-s905d-minimal` |
+|---|---|---|---|
+| `kmod-tcp-bbr` | 不选 | 选（打包时被删） | 选（Layer 0） |
+| sysctl 启用 | 无 | 无 | 有，且把 bbr 置于 `99-n1-tuning.conf` 末尾防 ENOENT 阻塞前序键 |
+| 打包换模块后的存在性断言 | 不适用 | 无 | **Verify 门禁断言镜像内 `tcp_bbr.ko` 存在，缺则告警不静默** |
+| 结果 | 明确不用 | 薛定谔状态 | 闭环，但依赖 flippy 6.12.121 内核包确实含模块 |
+
+**决定：保留本分支方案。** 依据：VLESS/Vision 类 TCP 代理收益明显、成本极低；sysctl 已按失败隔离排序，最坏情况只损失 bbr 一个键；Verify 提供显式告警，不会静默失败。两个参考仓库都没有可继承的更优做法（一个绕开、一个是断链）。
+
+### 构建失败时的退路（按优先级）
+
+1. **首选 · 降回 cubic**：删掉 `files/etc/sysctl.d/99-n1-tuning.conf` 最后一行的 `tcp_congestion_control=bbr`（`default_qdisc=fq_codel` 保留）。其余 tuning 键在 bbr 之前，不受影响。`kmod-tcp-bbr` 可保留在 `.config`（会被打包器丢弃，无副作用）或从 Layer 0 移除。
+2. **确认 builtin 情形**：若从 flippy 内核 config 或实机 `sysctl net.ipv4.tcp_available_congestion_control` 确认 bbr 已 builtin，则无需 `.ko`，删 kmod、保留 sysctl 即可。
+3. **不推荐 · 自建内核模块**：为 flippy 内核单独编 `tcp_bbr.ko` 补进内核包，违背「不自行维护内核」纪律，破坏三元组可复现性。
+
+触发条件与验证口径见 `n1-build-design.md` 的 Verify 门禁与待办清单。

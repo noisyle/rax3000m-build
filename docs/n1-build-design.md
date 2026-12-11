@@ -106,7 +106,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 | `luci` | 重刷后仍有 Web 恢复路径 |
 | `dnsmasq-full` | nftset 支持，现役 DNS 链底座 |
 | `chrony` | 替代 busybox sysntpd，iburst + 平滑驯服，TLS 证书校验前提 |
-| `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤 |
+| `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤。⚠️ 打包器会丢弃 rootfs 自带模块，最终 BBR 取决于 flippy 6.12.121 内核包是否含 `tcp_bbr.ko`；三方对比与退路见 `n1-project-comparison.md` §七 |
 
 **Layer 0 明确不烤：** `luci-app-amlogic`、docker/podman/samba/dae/passwall/ssr-plus、geo 数据、代理核心、USB 存储 kmod（确认 USB 启动缺模块再加）、WiFi 相关（旁路由不需要 AP6255）。
 
@@ -142,13 +142,14 @@ build-info.txt / kit-sha256sums.txt / README.md
 - `img.gz` 非空 + `gzip -t`
 - kit 实体文件 sha256 自洽
 - 负向门禁：`luci-app-amlogic` / docker / dae / passwall 不在 Layer 0
+- **BBR 模块**：镜像内 `/lib/modules/6.12.121/**/tcp_bbr.ko` 存在性断言（缺失即告警，供退路决策，不静默通过）；机理与退路见 `n1-project-comparison.md` §七
 
 ## 待办清单
 
 - [x] workflow（`workflow_dispatch` only，钉版 packer commit）—— 2026-12-11 落地
 - [x] `.config` + `files/etc/uci-defaults/99-n1-custom` + sysctl —— 2026-12-11 落地
 - [x] 打包器参数源码级核实（action.yml 输入名、`-u/-k/-a/-s`、`$PACKAGED_OUTPUTPATH`、产物名、设备符号）—— 2026-12-11
-- [ ] 首次 Actions 构建验证（验证 workflow 真实跑通、kmod 6.12.121 注入）
+- [ ] 首次 Actions 构建验证（验证 workflow 真实跑通、kmod 6.12.121 注入、bbr 模块存在性；若缺 `tcp_bbr.ko` 按 `n1-project-comparison.md` §七退路处理）
 - [ ] 科学上网方案定稿（候选与取舍见 `n1-proxy-options.md`）
 - [ ] 首次 U 盘实测 → eMMC 安装，按 `n1-flash-runbook.md`
 - [ ] 全部跑通后再推送本分支到远端（当前保持本地，用户要求）
