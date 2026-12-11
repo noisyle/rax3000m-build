@@ -1,5 +1,9 @@
 name: Build K2P A2 minimal
 
+# 运行记录标题带分支名：Actions 左侧列表只取默认分支的 name（三个分支共用 build.yml，
+# 显示同一名字），但每条 run 的标题取运行分支的 run-name，借此区分设备。
+run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
+
 on:
   workflow_dispatch:          # 手动触发：仓库 Actions 标签页 → Run workflow
   # schedule:                  # 如需每周自动编译，取消下面两行注释
