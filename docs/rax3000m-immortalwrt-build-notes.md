@@ -178,3 +178,24 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 - 相对 main 的基线 v25.12.6（`64900e7`，内核 .112）少掉的 13 个官方补丁（backport 11 个、pending 1 个、mediatek 1 个）是**上游在 .112 → .121 期间自己删除的**，shiyu 原样跟随。
 - **406 个 `999-*` 与 27 个 generic 补丁不是 OpenWrt 的**，在 upstream 与 immortalwrt 的历史中都不存在，是 shiyu 为 mtk 闭源驱动加入的内核侧改动（EIP197 加速、mt753x/AN8855 DSA、clk critical、wifi utility rbus 等）。
 - 影响：若钉 shiyu `f2a62c9`，等于同时接受上游一段**未随 release 发布的内核**（.121），不是 v25.12.6，也没有对应的 v25.12.7 版本号可引用。
+
+### 7.7 shiyu 新增代码的恶意代码排查（2026-12-12 21:34，模式级初筛）
+
+范围：`64900e7..f2a62c9` 全量 1343 个文件。方法：按目录归类、拆出非补丁改动（4.5MB）与内核补丁（4.9MB），对新增行做可疑模式匹配，逐个查看会进入固件的脚本和全局配置。**这是模式级初筛，不是逐行审计。**
+
+| 检查项 | 结果 |
+|---|---|
+| `.github/` | 21 个文件全部是删除，没有新增工作流；我们的构建不使用他的 CI |
+| 全局配置 | `base-files` 只改了日志大小（128→512）；`include/target.mk` 把 `libustream-mbedtls` 换成 `libustream-openssl`；feeds 四个源 commit 不变，只是换成 GitHub 镜像地址 |
+| 工具链 | `toolchain/gcc/Config.version` 注释掉 `imply KERNEL_WERROR`（内核告警不再当错误，属质量项，非安全项） |
+| 运行期脚本 | 抽查 11 个 init/hotplug/uci-defaults/sh 脚本：无外联下载、无 base64/远程执行、无写 `authorized_keys`/`passwd`/crontab |
+| 下载地址 | 新增 4 个 tarball 与 1 个 git 源，均钉了 commit 或 sha256：`mt79xx_20250408-705eb4`、`mt79xx_conninfra_20250408`、`warp_20250408`、`mt79xx_20231229`（hanwckf / immortalwrt-mt798x 的 `dl` 目录）和 `chasey-dev/l1parser` |
+| 仓库内二进制 | 71 个 `.bin` 共 59.5MB：MT7981/MT7986 无线固件多版本 + 2 个 Airoha AN8811HB PHY 固件（后者在上游 25.12 分支同路径下不存在） |
+| 默认包 | `filogic` 的 `DEFAULT_PACKAGES` 追加 `mtk-smp l1util hnat-detect`；他的 `defconfig/` 含 ssr-plus、passwall 等代理包（我们不沿用他的 defconfig） |
+
+发现的风险点（非恶意，但需处置）：
+
+- **`autocore-arm` 含一个改 root 口令的 rpcd 方法**（`luci` 脚本 `setPassword`，经 `shellquote` 后调 `busybox passwd`）。该包来自 ImmortalWrt 上游，不在默认包内，纯基线不选即不进固件。
+- **闭源部分无法审计**：`mt79xx*.tar.xz` 与仓库内 70 个无线固件 blob 只能做完整性校验，不能读源码。这是选闭源路线的固有代价，信任对象是 MediaTek / hanwckf，shiyu 只是转存。
+
+未覆盖：`package/mtk` 下约 180 个 `.c/.h` 与 406 个 `999-*` 补丁的逐行阅读；二进制 blob 与 hanwckf 原始发布件的哈希比对。
