@@ -1,0 +1,75 @@
+diff --git a/mt7915/eeprom.c b/mt7915/eeprom.c
+index eb92cbf..553f322 100644
+--- a/mt7915/eeprom.c
++++ b/mt7915/eeprom.c
+@@ -10,6 +10,61 @@ static bool enable_6ghz;
+ module_param(enable_6ghz, bool, 0644);
+ MODULE_PARM_DESC(enable_6ghz, "Enable 6 GHz instead of 5 GHz on hardware that supports both");
+ 
++/*
++ * RAX3000M txpower boost (2026-12-12, docs/mt7981-txpower-path-b-20261212.md):
++ * the factory EEPROM calibrates this board conservative (2.4G 17dBm,
++ * 5G 20.5dBm), 3dB below sibling MT7981 boards. Raise the per-rate /
++ * per-chain power bytes in the DRIVER RAM COPY only - the factory
++ * partition on flash is never written. Regdom tables are not consulted
++ * by the firmware SKU path (verified by iw reg set US/BO probes).
++ *
++ * Offsets are v2-layout (7981 internal aDie): MT_EE_TX0_POWER_2G_V2
++ * 0x441 (1 byte/chain), MT_EE_TX0_POWER_5G_V2 0x445 (5 bytes/chain =
++ * channel groups), 2G per-rate block 0x464-0x485. A boot-time dump of
++ * 0x441-0x490 is logged so the mapping can be re-pinned against
++ * /sys/kernel/debug/ieee80211/phy*/mt76/txpower_sku at any time.
++ *
++ * Disable at runtime: rmmod mt7915e; modprobe mt7915e txpower_boost=0
++ */
++static bool txpower_boost = true;
++module_param(txpower_boost, bool, 0644);
++MODULE_PARM_DESC(txpower_boost, "Raise MT7981 EEPROM power targets in RAM copy (factory flash untouched)");
++
++#define BOOST_2G_RATE	0x28	/* 20.0 dBm: sibling-board calibration level */
++#define BOOST_5G	0x2d	/* 22.5 dBm: first step, keep TSSI in range */
++
++static void mt7915_eeprom_boost_txpower(struct mt7915_dev *dev)
++{
++	u8 *eeprom = dev->mt76.eeprom.data;
++	int i, n2g = 0, n5g = 0;
++
++	if (!txpower_boost || !is_mt7981(&dev->mt76))
++		return;
++
++	/* boot-time pinning dump: 0x441-0x490 (68 bytes, two lines) */
++	dev_info(dev->mt76.dev, "txpower eeprom[0x441..0x460]: %*phN\n", 32, &eeprom[0x441]);
++	dev_info(dev->mt76.dev, "txpower eeprom[0x461..0x490]: %*phN\n", 36, &eeprom[0x461]);
++
++	/* 2.4G per-rate power block: 0x22(17dBm)/0x24(18dBm) -> 20dBm */
++	for (i = 0x464; i <= 0x485; i++)
++		if (eeprom[i] && eeprom[i] < BOOST_2G_RATE) {
++			eeprom[i] = BOOST_2G_RATE;
++			n2g++;
++		}
++
++	/* 5G per-chain channel-group targets: 0x28/0x29 -> 22.5dBm */
++	for (i = 0x445; i <= 0x44e; i++)
++		if (eeprom[i] && eeprom[i] < BOOST_5G) {
++			eeprom[i] = BOOST_5G;
++			n5g++;
++		}
++
++	dev_info(dev->mt76.dev,
++		 "txpower boost: %d x 2.4G bytes -> 0x28, %d x 5G bytes -> 0x2d (RAM copy only)\n",
++		 n2g, n5g);
++}
++
++
+ static int mt7915_eeprom_load_precal(struct mt7915_dev *dev)
+ {
+ 	struct mt76_dev *mdev = &dev->mt76;
+@@ -279,6 +334,8 @@ int mt7915_eeprom_init(struct mt7915_dev *dev)
+ 			return ret;
+ 	}
+ 
++	mt7915_eeprom_boost_txpower(dev);
++
+ 	mt7915_eeprom_load_precal(dev);
+ 	mt7915_eeprom_parse_hw_cap(dev, &dev->phy);
+ 	memcpy(dev->mphy.macaddr, dev->mt76.eeprom.data + MT_EE_MAC_ADDR,
