@@ -199,3 +199,21 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 - **闭源部分无法审计**：`mt79xx*.tar.xz` 与仓库内 69 个无线固件 blob 只能做完整性校验，不能读源码。这是选闭源路线的固有代价，信任对象是 MediaTek / hanwckf，shiyu 只是转存。
 
 未覆盖：`package/mtk` 下约 180 个 `.c/.h` 与 406 个 `999-*` 补丁的逐行阅读；二进制 blob 与 hanwckf 原始发布件的哈希比对。
+
+## 八、实施记录（2026-12-12 21:45，分支 rax3000m-nand-immortalwrt）
+
+按 §四/§七 定案开始实施，改动范围仅限本分支：
+
+| 文件 | 变更 |
+|---|---|
+| `.github/workflows/build.yml` | 整体改写为闭源码分支专用流水线：源码按 `f2a62c9` 钉死（SHA 拉取 + 断言，tag 仅作回退）；新增源码/驱动锚点门禁；不接 passwall feed；两遍 defconfig + 钉线改为关 `kmod-mt7915e`/`mt76`/`autocore-arm`；Verify 门禁换成闭源驱动包集合；下载后逐件验 3 个驱动 tarball 的 sha256；kit 只收 2 件固件 + 4 件溯源；独立 Release tag `rax3000m-nand-immortalwrt-latest` |
+| `.config` | 以 shiyu CI 验证过的 `config/config-apk` 为底，改为 `cmcc_rax3000m` 设备、补显式 target/apk 符号、剔除 `my-default-settings` 与 `autocore-arm`、钉 off 开源 mt76、补 `kmod-tcp-bbr`；**保留 shiyu 的 openssl/devcrypto 选择**，不套 main 的 /dev/crypto 黑名单 |
+| `.github/closed-driver-kit-README.md` | 新增本分支 kit 模板：说明基座非 ImmortalWrt、kit 不含 preloader/fip（沿用现役引导）、闭源/开源栈互斥、独立 release tag、运行期禁装 kmod |
+
+关键源码实证（修正 §4.2 的待验证项）：shiyu `Device/cmcc_rax3000m` 仍走 common 模板，产物名与 main 一致（`*-squashfs-sysupgrade.itb` / `*-initramfs-recovery.itb`）；但其 `filogic.mk` **已删除** main 的 `nand-ddr4-*` ARTIFACT 定义，所以本 kit 不再收 preloader / fip 两件。
+
+体积闸与 main 保持一致（sysupgrade 29MB / recovery 30MB 硬上限）；若首编超线，走瘦身而不是抬闸门。
+
+§7.7 未覆盖项的后续：仓库内固件 blob 与 hanwckf 当前 HEAD 比对——同名 50 个中 **49 个哈希一致、0 个不一致**，另有 21 个是 shiyu 独有的 20250408/20260601 固件版本（hanwckf 当前 HEAD 无对应路径）；这部分仍不能证明源自官方发布件，只能证明未发现「同名替换」。
+
+**尚未编译、尚未实机**：所有门禁只在源码/CI 层面实现，第一次构建需重点观察 defconfig 是否静默丢设备、驱动 tarball 下载、体积闸、以及闭源栈首启无线是否自动拉起。
