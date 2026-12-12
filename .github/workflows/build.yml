@@ -72,7 +72,7 @@ jobs:
       # 预置内容（K2P openwrt 分支，files/etc/uci-defaults/99-k2p-custom）：
       #   时区 Asia/Shanghai、apk 源切清华镜像（25.12 默认 apk，源文件是
       #   /etc/apk/repositories.d/distfeeds.list，非 opkg 的 distfeeds.conf）、
-      #   LAN IP 192.168.2.254、默认开启无线、NTP 上游切国内（阿里 x3 + 腾讯）。
+      #   LAN IP 192.168.3.1、默认开启无线（country=CN）、NTP 上游切国内（阿里 x3 + 腾讯）。
       # mkdir+cp 保证 openwrt/files 已存在时也能合并。
       - name: Apply rootfs overlay files
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/

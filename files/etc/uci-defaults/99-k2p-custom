@@ -2,10 +2,13 @@
 # K2P A2 固件首启预置（分支 k2p-a2-minimal）。首次启动执行一次后自删。作用：
 #   1) 时区预置 Asia/Shanghai（OpenWrt 默认 UTC，大陆用户会显示错 8 小时）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
-#   3) 默认 LAN IP 改为 192.168.2.254（沿用本机历史管理地址）
-#   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频）
+#   3) 默认 LAN IP 改为 192.168.3.1（2026-12-12 统一初始形态定编：
+#      两分支固件初始形态统一「AP 兼备用网关」；原 2.254 历史管理地址废止）
+#   4) 默认开启无线（OpenWrt 出厂 radio 默认 disabled=1；K2P 为 MT7615 双频，
+#      country=CN 统一预置）
 #   5) NTP 上游切国内（阿里 x3 + 腾讯，2026-12-02 实测 RTT 23–40ms）
 #   6) miniupnpd（UPnP）默认启用（2026-12-05 拍板；.config 已含 luci-app-upnp）
+#   7) MTK 硬件转发预置（2026-12-12：定位「AP 兼备用网关」，路由态性能待命）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -36,10 +39,12 @@ else
     logger -t 99-k2p-custom "警告: 未找到 $APK_SRC，保留默认包源"
 fi
 
-# 3) 默认 LAN IP -> 192.168.2.254
+# 3) 默认 LAN IP -> 192.168.3.1（2026-12-12 统一初始形态定编：两分支固件
+#    初始形态统一「AP 兼备用网关」，LAN 3.0/24——与现役主网段 2.0/24 错开，
+#    避免双路由并存时的广播歧义；本机原 2.254 历史管理地址废止）
 #    config_generate 生成的是 192.168.1.1/24，此处直接覆盖 ipaddr/netmask；
-#    dhcp.lan 的动态池保持默认 start=100 limit=150（即 192.168.2.100-249），无需改。
-uci set network.lan.ipaddr='192.168.2.254'
+#    dhcp.lan 的动态池保持默认 start=100 limit=150（即 192.168.3.100-249），无需改。
+uci set network.lan.ipaddr='192.168.3.1'
 uci set network.lan.netmask='255.255.255.0'
 
 # 4) 默认开启无线
@@ -54,31 +59,17 @@ uci set network.lan.netmask='255.255.255.0'
 for _s in $(uci -q show wireless | sed -n "s/^wireless\.\([A-Za-z0-9_]*\)\.disabled=.*/\1/p" | sort -u); do
     uci set wireless.$_s.disabled='0'
 done
-logger -t 99-k2p-custom "LAN IP 已设为 192.168.2.254；无线已默认开启（radio+SSID）"
-
-# 4b) 无线定稿参数（2026-12-11 用户实机拍板并验证，K2P A2 = MT7615 单芯双频）
-#    - country=CN：不设时驱动按世界域跑，5G 功率上限与可用信道非国内法规最优集；
-#      置 CN 后 149-161 高功率段解锁（config_generate 出厂不写 country）。
-#    - 2.4G：ch6 + HT20 + legacy_rates=0——HT40 在拥挤 2.4G 受邻频干扰反噬
-#      （PHY 翻倍是理论值，实际吞吐反降）；禁 802.11b 的 1-2Mbps legacy 速率，
-#      beacon/组播不再以最低速发出，空口时间让给有效流量（同代芯片最实惠一条）。
-#      ch6 为 2026-12-11 本地扫频结果（1/6/11 择不挤者，届时按需重扫）。
-#    - 5G：ch157 + VHT80——36-48 段紧邻 DFS（雷达误判触发整段静默 30 分钟，
-#      MT7615 的 DFS 处理偏弱），149-161 无 DFS 且功率上限更高；
-#      VHT80=867Mbps 为 2×2 物理上限（VHT160 本芯片不支持）。
-#    - 加密 sae-mixed（WPA2/WPA3 混合）：新设备 SAE / 老设备 CCMP，
-#      PMF 自动适配；mt76 驱动支持。⚠️ SSID/密码仍不预置（属个人凭据，
-#      重刷后在 LuCI 设置；本参数只定射频与加密形态）。
-uci set wireless.radio0.country='CN'
-uci set wireless.radio1.country='CN'
-uci set wireless.radio0.channel='6'
-uci set wireless.radio0.htmode='HT20'
-uci set wireless.default_radio0.legacy_rates='0'
-uci set wireless.radio1.channel='157'
-uci set wireless.radio1.htmode='VHT80'
-uci set wireless.default_radio0.encryption='sae-mixed'
-uci set wireless.default_radio1.encryption='sae-mixed'
-logger -t 99-k2p-custom "无线定稿已预置（CN / 2.4G ch6 HT20 no-legacy / 5G ch157 VHT80 / sae-mixed）"
+# 4b) 国家代码 CN（2026-12-12 统一初始形态定编）：不设时驱动按世界域跑，
+#    5G 功率上限与可用信道非国内法规最优集，MT7615 的高功率 149-161 段
+#    需 CN 域解锁（config_generate 出厂不写 country）。
+#    ⚠️ 2026-12-12 初始形态统一为「AP 兼备用网关」：原 4b 实机定稿段
+#    （ch6 HT20 / ch157 VHT80 / sae-mixed 预置）按统一口径移除——信道/
+#    htmode/加密回出厂默认（config_generate 自动选段），刷入后按需在
+#    LuCI 设置；历史定稿参数存于本文件 git 史（dd15e79）。
+for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\.channel=.*/\1/p" | sort -u); do
+    uci set wireless.$_r.country='CN'
+done
+logger -t 99-k2p-custom "LAN IP 已设为 192.168.3.1；无线已默认开启（radio+SSID，country=CN）"
 
 # 5) NTP 上游切国内（2026-12-02 UDP 123 只读实测，数据与基座无关）
 #    - 25.12 默认上游为境外 pool（config_generate 生成 0~3.openwrt.pool.ntp.org），
