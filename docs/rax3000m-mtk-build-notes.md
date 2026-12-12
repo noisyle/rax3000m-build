@@ -1,6 +1,6 @@
-# RAX3000M · ImmortalWrt 分支设计笔记
+# RAX3000M · MTK 闭源驱动栈分支设计笔记
 
-状态：**设计阶段（未推送、未触发构建）**。分支 `rax3000m-nand-immortalwrt` 从 `main@756107d` 创建，本地工作树 `/d/demo/rax3000m-iw`。
+状态：**实施完成、已推送，未触发构建**。分支 `rax3000m-nand-mtk` 从 `main@756107d` 创建（2026-12-12 由 `rax3000m-nand-immortalwrt` 改名），本地工作树 `/d/demo/rax3000m-iw`。分支名 `mtk` 指整条 MTK 闭源驱动栈（无线、HNAT、WARP、conninfra 等），不是某个发行版分支。
 
 ## 一、决定方案形态的核查结论（2026-12-12）
 
@@ -61,7 +61,7 @@
 
 ## 四、路线 B 实施规格（默认推进，用户跳过选择）
 
-用户 2026-12-12 跳过三问，按推荐默认选 **路线 B** 深化设计。注意：分支名仍叫 `rax3000m-nand-immortalwrt`（用户指定），但技术基座是 shiyu 的官方 OpenWrt fork，非 ImmortalWrt——**这是命名与事实的偏差，须在 README 与 docs 显式说明，不得含糊**。
+用户 2026-12-12 跳过三问，按推荐默认选 **路线 B** 深化设计。分支名最终定为 `rax3000m-nand-mtk`（用户指定，替代初稿的 `rax3000m-nand-immortalwrt`）：`mtk` 表示整条 MTK 闭源驱动栈，而非发行版。技术基座是官方 OpenWrt fork，须在 README 与 docs 中如实写明。
 
 ### 4.1 源码坐标（全部可钉 commit）
 
@@ -88,7 +88,7 @@
   - shiyu 的 `cmcc_rax3000m-nand` → `IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata`（**`sysupgrade.bin`，不是 `.itb`**），`KERNEL_INITRAMFS = fit lzma … with-initrd`（无 `-recovery.itb` 后缀）；`cmcc_rax3000m_common` 仍有 `-recovery.itb` 后缀；
   - shiyu 的 ARTIFACT 命名是 `nor-preloader.bin` / `snand-preloader.bin`（`filogic.mk:281-287`），**无 `nand-ddr4-*` 前缀**；
   - 结论：kit 步必须先跑一次构建、用 `ls bin/targets/mediatek/filogic/` 实录产物清单，再写收集数组；禁止按 main 的文件名硬编码。
-- Release：独立 tag `rax3000m-nand-immortalwrt-latest`（默认），不覆盖 `rax3000m-nand-latest`。
+- Release：独立 tag `rax3000m-nand-mtk-latest`（默认），不覆盖 `rax3000m-nand-latest`。
 
 ### 4.3 首版包集合（默认纯基线）
 
@@ -105,13 +105,13 @@
 
 1. **路线选择**：已默认 B（shiyu 闭源基座）。
 2. **首版包集合**：已默认纯基线。
-3. **Release tag**：已默认 `rax3000m-nand-immortalwrt-latest`。
+3. **Release tag**：已默认 `rax3000m-nand-mtk-latest`。
 
 任一默认不符预期，随时推翻——当前尚未改动任何源码/工作流。
 
 ## 六、当前状态
 
-- 分支 `rax3000m-nand-immortalwrt` 与工作树 `/d/demo/rax3000m-iw` 已创建，基于 `main@756107d`。
+- 分支 `rax3000m-nand-mtk` 与工作树 `/d/demo/rax3000m-iw` 已创建，基于 `main@756107d`。
 - 仅新增本文档（commit `2d9dc81`）；源码/配置/工作流**未改动**，未推送、未触发构建。
 - main / n1 / k2p 三分支未受影响。
 
@@ -160,7 +160,7 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 
 ### 7.5 结论
 
-在 main 基础上引入闭源驱动是可行的，但形态是「**沿用 main 的构建流程与产物纪律，源码树整体换成 shiyu@f2a62c9**」，并逐项处理 §7.3 的行为差异；「只取闭源驱动子集」不可行。
+在 main 基础上引入闭源驱动是可行的，但形态是「**沿用 main 的构建流程与产物纪律，源码树整体换成 MTK 闭源基座@f2a62c9**」，并逐项处理 §7.3 的行为差异；「只取闭源驱动子集」不可行。
 
 ### 7.6 内核 6.12.121 与 400 个 `999-*` 补丁的来源（2026-12-12 21:25 实测）
 
@@ -200,13 +200,13 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 
 未覆盖：`package/mtk` 下约 180 个 `.c/.h` 与 406 个 `999-*` 补丁的逐行阅读；二进制 blob 与 hanwckf 原始发布件的哈希比对。
 
-## 八、实施记录（2026-12-12 21:45，分支 rax3000m-nand-immortalwrt）
+## 八、实施记录（2026-12-12 21:45，分支 rax3000m-nand-mtk）
 
 按 §四/§七 定案开始实施，改动范围仅限本分支：
 
 | 文件 | 变更 |
 |---|---|
-| `.github/workflows/build.yml` | 整体改写为闭源码分支专用流水线：源码按 `f2a62c9` 钉死（SHA 拉取 + 断言，tag 仅作回退）；新增源码/驱动锚点门禁；不接 passwall feed；两遍 defconfig + 钉线改为关 `kmod-mt7915e`/`mt76`/`autocore-arm`；Verify 门禁换成闭源驱动包集合；下载后逐件验 3 个驱动 tarball 的 sha256；kit 只收 2 件固件 + 4 件溯源；独立 Release tag `rax3000m-nand-immortalwrt-latest` |
+| `.github/workflows/build.yml` | 整体改写为闭源码分支专用流水线：源码按 `f2a62c9` 钉死（SHA 拉取 + 断言，tag 仅作回退）；新增源码/驱动锚点门禁；不接 passwall feed；两遍 defconfig + 钉线改为关 `kmod-mt7915e`/`mt76`/`autocore-arm`；Verify 门禁换成闭源驱动包集合；下载后逐件验 3 个驱动 tarball 的 sha256；kit 只收 2 件固件 + 4 件溯源；独立 Release tag `rax3000m-nand-mtk-latest` |
 | `.config` | 以 shiyu CI 验证过的 `config/config-apk` 为底，改为 `cmcc_rax3000m` 设备、补显式 target/apk 符号、剔除 `my-default-settings` 与 `autocore-arm`、钉 off 开源 mt76、补 `kmod-tcp-bbr`；**保留 shiyu 的 openssl/devcrypto 选择**，不套 main 的 /dev/crypto 黑名单 |
 | `.github/closed-driver-kit-README.md` | 新增本分支 kit 模板：说明基座非 ImmortalWrt、kit 不含 preloader/fip（沿用现役引导）、闭源/开源栈互斥、独立 release tag、运行期禁装 kmod |
 
@@ -217,3 +217,17 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 §7.7 未覆盖项的后续：仓库内固件 blob 与 hanwckf 当前 HEAD 比对——同名 50 个中 **49 个哈希一致、0 个不一致**，另有 21 个是 shiyu 独有的 20250408/20260601 固件版本（hanwckf 当前 HEAD 无对应路径）；这部分仍不能证明源自官方发布件，只能证明未发现「同名替换」。
 
 **尚未编译、尚未实机**：所有门禁只在源码/CI 层面实现，第一次构建需重点观察 defconfig 是否静默丢设备、驱动 tarball 下载、体积闸、以及闭源栈首启无线是否自动拉起。
+
+### 8.1 分支与标识改名（2026-12-12 21:55）
+
+用户要求：分支名应标识「引入 MTK 闭源驱动栈（不止无线）」，且标识中不出现个人或项目名。落实如下：
+
+| 项 | 改名后 | 说明 |
+|---|---|---|
+| 分支 | `rax3000m-nand-mtk` | 替代 `rax3000m-nand-immortalwrt`，`mtk` 指无线 / HNAT / WARP / conninfra 等整条闭源栈 |
+| Release tag | `rax3000m-nand-mtk-latest` | 仍与 main 的 `rax3000m-nand-latest` 独立 |
+| artifact | `rax3000m-nand-mtk-kit` | 不再用泛化的 `closed-kit` 名 |
+| 设计笔记 | `docs/rax3000m-mtk-build-notes.md` | 原文件名含发行版名，随分支改名 |
+| 工作流 name / step name / kit README | `MTK closed stack` / `Clone pinned MTK closed-stack source` / 去掉个人与项目名 | 用户可见标识统一；源码 clone URL 与技术溯源（commit 哈希）属事实记录，保留 |
+
+改名时未触发过构建、未创建过 release tag 或 artifact，因此无历史产物需要迁移。

@@ -1,8 +1,8 @@
-本 kit 是 RAX3000M 闭源驱动对照分支的 Flash-NAND 产物：源码 `shiyu1314/openwrt-source@f2a62c9`，
-内核 6.12.121，联发科闭源 `mt_wifi` 7673 + `mt7981-fw-20260601`。
+本 kit 是 RAX3000M NAND 的 MTK 闭源驱动栈产物：源码钉在 `@f2a62c9`，内核 6.12.121；
+闭源部分包括无线 `mt_wifi` 7673（固件 `mt7981-fw-20260601`）、HNAT、WARP、conninfra 等。
 
-**分支名含 `immortalwrt`，但基座不是 ImmortalWrt**——是官方 OpenWrt `openwrt-25.12`
-分支（内核升级到 .121 的未发布提交）加上 shiyu 的 MTK 闭源驱动补丁。
+**分支名 `rax3000m-nand-mtk` 标识的是整条 MTK 闭源驱动栈，不是某一发行版分支。**
+基座是官方 OpenWrt `openwrt-25.12` 分支（内核升级到 .121 的未发布提交）加 MTK 闭源驱动补丁。
 
 ## 文件清单与用途
 
@@ -15,13 +15,13 @@
 
 ## 与 main 的 kit 差异
 
-- **不含 preloader / fip。** shiyu 的 `filogic.mk` 删除了 main 中 `cmcc_rax3000m`
+- **不含 preloader / fip。** 闭源码树的 `filogic.mk` 删除了 main 中 `cmcc_rax3000m`
   的 `nand-ddr4-*` ARTIFACT 定义。引导继续使用现役 ddr4 preloader + fip-fit
   （可从 main 的 `rax3000m-nand-latest` 或 `uboot.yml` 产物取用），不要把本 kit
   与 main 的 kit 混刷。
-- **闭源无线栈**：`mt_wifi` / `conninfra` / `warp` + `mtwifi-cfg-ucode`；
+- **闭源驱动栈**：`mt_wifi` / `conninfra` / `warp` / HNAT + `mtwifi-cfg-ucode`；
   镜像中不含 `kmod-mt7915e`，两者互斥。
-- **Release tag 独立**：`rax3000m-nand-immortalwrt-latest`，不覆盖 main 的
+- **Release tag 独立**：`rax3000m-nand-mtk-latest`，不覆盖 main 的
   `rax3000m-nand-latest`。
 
 ## 使用注意

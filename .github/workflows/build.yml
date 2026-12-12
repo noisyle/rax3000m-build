@@ -1,15 +1,15 @@
-name: Build RAX3000M NAND (closed mt_wifi / shiyu base)
+name: Build RAX3000M NAND (MTK closed stack)
 
-# 分支 rax3000m-nand-immortalwrt 专用工作流。
-# 命名偏差：分支名含 immortalwrt，但技术基座是 shiyu1314/openwrt-source@f2a62c9
-# （上游 openwrt-25.12 分支 + 联发科闭源 mt_wifi 栈），不是 ImmortalWrt。
+# 分支 rax3000m-nand-mtk 专用工作流。
+# 分支名标识整条 MTK 闭源驱动栈（无线 mt_wifi、HNAT、WARP、conninfra 等），
+# 基座固定为上游 openwrt-25.12 分支 + MTK 闭源补丁 @f2a62c9，非其他发行版体系。
 # 纪律沿用 main：手动触发、防并发、清盘、两遍 defconfig + 钉线、Verify 门禁、
 # curated kit 收集、体积闸、独立 Release tag。与 main 的差异集中在源码、驱动配置、
 # kit 文件清单与 release tag，逐处标注。
 #
-# 闭源引入范围（docs/rax3000m-immortalwrt-build-notes.md §7）：
+# 闭源引入范围（docs/rax3000m-mtk-build-notes.md §7）：
 #   - 内核 6.12.121 来自上游 openwrt-25.12 分支提交 a77c3888（未发布，无 v25.12.7）；
-#   - 406 个 999-* 内核补丁为 shiyu 自有，不能只搬子集，故整体换源码树；
+#   - 406 个 999-* 内核补丁为闭源栈配套，不能只搬子集，故整体换源码树；
 #   - 闭源与开源 mt76 互斥，必须显式排除 kmod-mt7915e；
 #   - 首版纯基线，不烤 PassWall（阶段 2 再评估）；
 #   - 运行期禁止 apk add kmod-*：官方源 kmod 按 .112 编译，本树为 .121。
@@ -69,7 +69,7 @@ jobs:
       # 源码钉死 commit，不用浮动 tag：tag v25.12.6 可被 force-push 移动，
       # 而审核结论（docs §7.7）只对 f2a62c9 有效。优先按 SHA 拉取；GitHub 不支持
       # 时退回 tag，但随后 hash 断言仍会拦下漂移。
-      - name: Clone pinned shiyu source
+      - name: Clone pinned MTK closed-stack source
         run: |
           set -euo pipefail
           PIN=f2a62c97866fffeabd2a349e7324f8d3e7bb5862
@@ -82,7 +82,7 @@ jobs:
           GOT="$(git rev-parse HEAD)"
           [ "$GOT" = "$PIN" ] || { echo "::error::源码 commit 漂移：期望 $PIN，实得 $GOT"; exit 1; }
           echo "SOURCE_SHA=$GOT" >> "$GITHUB_ENV"
-          echo "OK: 源码钉在 $GOT（上游 openwrt-25.12 + shiyu 闭源补丁）"
+          echo "OK: 源码钉在 $GOT（上游 openwrt-25.12 + MTK 闭源补丁）"
 
       # 供应链门禁：源码指纹 + 驱动 tarball 的 PKG_HASH 必须与 §7.7 审核时一致；
       # 任一变化即停，防止「同 commit 内容被改写」或补丁/Makefile 漂移。
@@ -98,12 +98,12 @@ jobs:
           check 'PKG_HASH:=3a82cfa69e68c8e584723b604dda565b2c085239ba1ac834d6d3b0ebd987e58c' package/mtk/drivers/conninfra/Makefile
           check 'PKG_SOURCE:=warp_20250408-5f71ec.tar.xz' package/mtk/drivers/warp/Makefile
           check 'PKG_HASH:=0954055e165dcb71cd2703f07b0c2d521ca3e9c8968d2b17b68e8c9a7853f9b2' package/mtk/drivers/warp/Makefile
-          # shiyu 上游删除了全部 .github 工作流；若出现新增工作流，说明源码不是审核过的那份。
+          # 该源码树删除了全部 .github 工作流；若出现新增工作流，说明源码不是审核过的那份。
           [ -z "$(ls .github/workflows 2>/dev/null)" ] \
-            || { echo '::error::shiyu 源码树出现工作流文件，与审核快照不符'; exit 1; }
+            || { echo '::error::源码树出现工作流文件，与审核快照不符'; exit 1; }
           echo 'OK: 源码与闭源驱动下载锚点一致（§7.7 审核快照）'
 
-      # shiyu 的 feeds.conf.default 与官方 feed 指向同一批 commit（仅换 GitHub 镜像），
+      # 源码树 feeds.conf.default 与官方 feed 指向同一批 commit（仅换 GitHub 镜像），
       # 全量 install -a；不引入 passwall 第三方 feed（首版纯基线）。
       - name: Setup feeds
         working-directory: openwrt
@@ -122,7 +122,7 @@ jobs:
         run: mkdir -p openwrt/files && cp -r files/. openwrt/files/
 
       # main 的两遍 defconfig + 钉线循环。黑名单与 main 不同：
-      #   - 不去关 OPENSSL_ENGINE / libopenssl-devcrypto —— shiyu 的闭源栈验证过这组选择；
+      #   - 不去关 OPENSSL_ENGINE / libopenssl-devcrypto —— 闭源栈验证过这组选择；
       #   - 钉死开源 mt76 与 autocore-arm 缺席（闭源互斥 / 缩小攻击面）；
       #   - 铁律：最后一次写 .config 的必须是本循环，之后不得再跑 defconfig。
       - name: Defconfig (two-pass pin)
@@ -197,7 +197,7 @@ jobs:
         working-directory: openwrt
         run: make -j$(nproc) || make -j1 V=s
 
-      # kit 收集：shiyu 的 Device/cmcc_rax3000m 沿用 common 模板，产物是
+      # kit 收集：闭源码树的 Device/cmcc_rax3000m 沿用 common 模板，产物是
       # squashfs-sysupgrade.itb + initramfs-recovery.itb；其 filogic.mk 已删除 main 里的
       # nand-ddr4-{preloader.bin,bl31-uboot.fip} ARTIFACT（源码实证，非猜测），
       # 故本 kit 只有两件固件，引导件继续用现役 preloader + fip-fit（见模板 README）。
@@ -225,7 +225,7 @@ jobs:
           done
           ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
           {
-            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（shiyu@f2a62c9 · 闭源 mt_wifi，$(date -u +%Y-%m-%d)）"
+            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（MTK 闭源基座@f2a62c9 · MTK 闭源驱动栈，$(date -u +%Y-%m-%d)）"
             echo
             cat .github/closed-driver-kit-README.md
           } > "$KIT/README.md"
@@ -250,7 +250,7 @@ jobs:
       - name: Upload Flash-NAND kit artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rax3000m-nand-closed-kit
+          name: rax3000m-nand-mtk-kit
           path: flash-nand-kit/
           retention-days: 90
           if-no-files-found: error
@@ -262,13 +262,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="rax3000m-nand-immortalwrt-latest"
+          TAG="rax3000m-nand-mtk-latest"
           STAMP="$(date -u +%Y%m%d-%H%M)"
-          TITLE="RAX3000M NAND · 闭源 mt_wifi · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
+          TITLE="RAX3000M NAND · MTK 闭源驱动栈 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           BODY=$(printf '%s\n%s\n%s\n%s' \
-            "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：rax3000m-nand-immortalwrt｜基座：shiyu1314/openwrt-source@${SOURCE_SHA:0:12}（内核 6.12.121 + 闭源 mt_wifi 7673）**" \
+            "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：rax3000m-nand-mtk｜MTK 闭源源码基座@${SOURCE_SHA:0:12}（内核 6.12.121 + 驱动 7673）**" \
             "**构建：$(date -u +%Y-%m-%d %H:%M) UTC · run #${GITHUB_RUN_NUMBER} · 构建仓库 commit ${GITHUB_SHA:0:7}**" \
-            "⚠️ 本 tag 是闭源驱动对照分支，与 main 的 rax3000m-nand-latest 互不覆盖；分支名含 immortalwrt 但实际基座是官方 OpenWrt fork，不是 ImmortalWrt。" \
+            "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与 main 的 rax3000m-nand-latest 互不覆盖；基座是官方 OpenWrt fork，非其他发行版体系。" \
             "⚠️ 仅适用 RAX3000M NAND/DDR4；无预置引导件，沿用现役 preloader + fip-fit。sha256 见 kit-sha256sums.txt。运行期禁止 apk add kmod-*（官方源 kmod 为 .112，本固件内核 .121）。")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" flash-nand-kit/* --clobber
