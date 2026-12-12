@@ -59,14 +59,54 @@
 - kit 收集步的产物名（按实测）。
 - Release tag 独立化，避免覆盖 `rax3000m-nand-latest`。
 
-## 四、需用户拍板的三点
+## 四、路线 B 实施规格（默认推进，用户跳过选择）
 
-1. **路线选择**（决定一切）：A / B / C。
-2. **首版包集合**：纯基线（不加 PassWall）还是对齐 main。
-3. **Release tag**：独立 `rax3000m-nand-immortalwrt-latest` 还是复用现有 tag。
+用户 2026-12-12 跳过三问，按推荐默认选 **路线 B** 深化设计。注意：分支名仍叫 `rax3000m-nand-immortalwrt`（用户指定），但技术基座是 shiyu 的官方 OpenWrt fork，非 ImmortalWrt——**这是命名与事实的偏差，须在 README 与 docs 显式说明，不得含糊**。
 
-## 五、当前状态
+### 4.1 源码坐标（全部可钉 commit）
 
-- 分支与工作树已创建，无任何源码/配置改动，未推送。
+| 项 | 值 |
+|---|---|
+| 源码仓库 | `https://github.com/shiyu1314/openwrt-source.git` |
+| 分支/tag | `v25.12.6`（两者同指 `f2a62c97866fffeabd2a349e7324f8d3e7bb5862`） |
+| 内核 | 6.12（closed driver 7673 + `mt7981-fw-20260601`） |
+| 参考实现 | `shiyu1314/openwrt-rax3000m@25.12` 的 `.github/workflows/op.yml` + `config/config-common` |
+
+### 4.2 工作流骨架（保留 main 纪律 + shiyu 关键机制）
+
+- Clone：`git clone --depth 1 https://github.com/shiyu1314/openwrt-source.git openwrt && git -C openwrt checkout f2a62c9…`（**钉 commit，不用 `git tag --sort=taggerdate | tail -1` 的浮动逻辑**——main 纪律要求可复现）。
+- Feeds：`./scripts/feeds update -a && ./scripts/feeds install -a`；PassWall 用 main 同款钉版 commit 追加（作为阶段 2，首版可先不加）。
+- Defconfig：main 的两次 defconfig + 钉线循环必须保留；shiyu 的插件注入方式（`echo CONFIG_PACKAGE_${plugin}=y >> .config`）改为在钉线循环里统一处理，避免 defconfig 回填覆盖。
+- 闭源驱动配置：直接复用 shiyu `config/config-common` 的 MTK 段（77 行 `CONFIG_MTK_*`，含 `CONFIG_MTK_MT_WIFI_DRIVER_VERSION_7673=y`、`CONFIG_MTK_MT_WIFI_FIRMWARE_PATH_MT7981="mt7981-fw-20260601"`），不自行拼装。
+- Verify 门禁（新增，闭源栈专属）：
+  - `CONFIG_PACKAGE_kmod-mt_wifi=y`、`CONFIG_PACKAGE_kmod-warp=y`、`CONFIG_PACKAGE_kmod-conninfra=y`
+  - `CONFIG_PACKAGE_wifi-dats=y`、`CONFIG_PACKAGE_mtwifi-cfg-ucode=y`
+  - `CONFIG_PACKAGE_kmod-mt7915e` 必须**缺席**（闭源与开源栈互斥）
+  - 编译产物含 `mt_wifi.ko`、`mtk_warp.ko`、`conninfra.ko`、`/lib/firmware/MT7981_*`
+- kit 收集：产物名按 shiyu 的 `filogic.mk`（RAX3000M NAND 设备）实测收敛；首构建后据实修订，不预猜。
+- Release：独立 tag `rax3000m-nand-immortalwrt-latest`（默认），不覆盖 `rax3000m-nand-latest`。
+
+### 4.3 首版包集合（默认纯基线）
+
+按推荐走纯基线：不加 PassWall，先验证闭源驱动编译与打包成功、体积达标；PassWall 作为阶段 2 单独 PR。理由：闭源驱动体积未知，叠加 PassWall 会让首次排障复杂化。
+
+### 4.4 风险与回退
+
+- 闭源驱动 tarball 依赖 GitHub raw（`hanwckf/immortalwrt-mt798x` 的 `dl` 分支）可用性，带 SHA256 门禁；若下载失败，workflow 需在 `make download` 步显式报错，不能静默。
+- 闭源栈无 main 的路径 B txpower patch（那是 mt76 专用）；信号改善靠 MediaTek 官方驱动 + wifi-dats 调校，不叠加自定义功率 hack。
+- 现役 fip-fit / bootloader 不动，U 盘/recovery 阶段验证；eMMC/NAND 写入纪律沿用 main。
+- 若闭源栈实机表现不如预期，回退到 main 的开源方案，本分支仅作对照。
+
+## 五、需用户拍板的三点（跳过 = 按 §四默认执行）
+
+1. **路线选择**：已默认 B（shiyu 闭源基座）。
+2. **首版包集合**：已默认纯基线。
+3. **Release tag**：已默认 `rax3000m-nand-immortalwrt-latest`。
+
+任一默认不符预期，随时推翻——当前尚未改动任何源码/工作流。
+
+## 六、当前状态
+
+- 分支 `rax3000m-nand-immortalwrt` 与工作树 `/d/demo/rax3000m-iw` 已创建，基于 `main@756107d`。
+- 仅新增本文档（commit `2d9dc81`）；源码/配置/工作流**未改动**，未推送、未触发构建。
 - main / n1 / k2p 三分支未受影响。
-- 待用户拍板后再进入实施阶段。
