@@ -114,3 +114,50 @@
 - 分支 `rax3000m-nand-immortalwrt` 与工作树 `/d/demo/rax3000m-iw` 已创建，基于 `main@756107d`。
 - 仅新增本文档（commit `2d9dc81`）；源码/配置/工作流**未改动**，未推送、未触发构建。
 - main / n1 / k2p 三分支未受影响。
+
+## 七、方案核实（2026-12-12 21:17，逐项实测；本节结论优先于上文）
+
+背景：main 的基线（官方 v25.12.6 = commit `64900e7`）与 shiyu fork 的基线相同，因此提出「不换底座，把闭源驱动改动套到 main 上」。逐项核实如下。
+
+### 7.1 成立的结论
+
+| 断言 | 证据 |
+|---|---|
+| 两边基线同一 commit | shiyu 相对 `64900e75…` 做 diff；main 的 Clone 步取 `v25.12.6`，解引用后同为 `64900e7` |
+| 全量 diff 可干净套用 | `git diff --binary` 生成 31MB patch，在 `64900e7` 上 `git apply --check --binary` 通过 |
+| 驱动包可下载且哈希一致 | `mt79xx_20250408-705eb4.tar.xz`（18.15MB）HTTP 200，sha256 = `b029d7b4…`；`mt79xx_conninfra_20250408-f2fa25.tar.xz` HTTP 200，sha256 = `3a82cfa6…` |
+| shiyu 不改动 mt76 包 | `package/kernel/mt76` 差异为 0 文件，与 main 的 txpower 补丁步骤不冲突 |
+| 沿用 `cmcc_rax3000m` 时产物名不变 | shiyu 仍保留 `Device/cmcc_rax3000m`（`DEVICE_DTS := mt7981b-cmcc-rax3000m`，走 common 模板：`sysupgrade.itb` + `-recovery.itb`）。§4.2 所述 `sysupgrade.bin` 是 `-nand` 独立变体的情况，不适用于本设备 |
+
+### 7.2 被推翻的结论
+
+**「只搬子集，改动量比换 fork 小得多」不成立。** 闭源驱动与内核侧改动深度耦合：
+
+- `target/linux/mediatek/patches-6.12/` 新增约 400 个 `999-*` 补丁（重写 `mtk_eth_soc`、WED、PPE、HNAT、隧道卸载、DSA、PHY 等），另有 89 个官方 mediatek 补丁被修改。
+- `target/linux/generic/backport-6.12/` 199 个补丁被修改、12 个被删除、34 个新增；抽查为 hunk 行号整体偏移，原因是**内核从 6.12.112 升级到 6.12.121**（`target/linux/generic/kernel-6.12`）。
+- 新增 `files-6.12/drivers/net/ethernet/mediatek/mtk_hnat/` 等源码，并修改 `filogic/{target.mk,config-6.12,platform.sh}`、`02_network`、`04_set_netdev_label`。
+- `package/mtk/` 之外另有改动：iwinfo 换成 mtk 版并新增 `iwinfo-ucode`，wifi-scripts、netifd、firewall4、nftables 均有改动。
+
+shiyu 只验证过全集，没有任何「最小子集」经过验证。因此可行方式只有**全量**：要么直接以 shiyu 源码树为源码（钉 commit `f2a62c9`），要么在 CI 中把全量 patch 套到官方源码上。两者产物等价，前者少一步 31MB patch 的维护，更稳妥。
+
+### 7.3 全量引入会连带改变的行为（与 main 现状冲突）
+
+| 项 | main 现状 | shiyu 树 | 影响 |
+|---|---|---|---|
+| 内核 | 6.12.112 | 6.12.121 | 运行期禁止 `apk add kmod-*` 的约束同样适用（官方源 kmod 按 .112 编译） |
+| 默认加密库 | `wpad-basic-mbedtls`、`libustream-mbedtls` | `wpad-openssl`、`libustream-openssl` | TLS 栈变化，需确认 PassWall 等依赖包是否受影响 |
+| `DEFAULT_PACKAGES` | 含 `kmod-crypto-hw-safexcel` | 去掉该项，新增 `mtk-smp l1util hnat-detect` | — |
+| 包转发 | netifd `packet_steering` | 该 init 脚本被删除 | 转发改走 HNAT/硬件路径 |
+| 防火墙 | 标准 fw4 / nftables | 追加 fullcone 补丁 | 防火墙行为变化，补丁中有 `nft_flow_offload` 支持项，但与 fw4 的实际兼容性未验证 |
+| 无线默认值 | 出厂关闭，由 overlay 开启并设 CN | 默认开启、`country=CN`、SSID 为 `ImmortalWrt` | 需在 overlay 中显式覆盖 SSID |
+| 驱动互斥 | — | `mt_wifi` 与 `kmod-mt7915e` **无互斥声明** | 官方设备定义会自动带入 mt76 三件套，必须在 `.config` 显式排除并加门禁 |
+
+### 7.4 未能核实的事项
+
+- **未编译、未实机运行**：本地为 Windows 且缺少 xz，无法列出驱动包内容；所有结论限于静态核对。
+- **许可未核实**：驱动 tarball 的授权条款无法从包内确认。闭源 blob 随固件公开发布到 Release 前需要确认再分发许可。
+- `warp` 包的下载地址与哈希取自 Makefile，未实际下载校验。
+
+### 7.5 结论
+
+在 main 基础上引入闭源驱动是可行的，但形态是「**沿用 main 的构建流程与产物纪律，源码树整体换成 shiyu@f2a62c9**」，并逐项处理 §7.3 的行为差异；「只取闭源驱动子集」不可行。
