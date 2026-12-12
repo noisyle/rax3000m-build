@@ -14,7 +14,7 @@
 - **旁路由拓扑**：单 eth0，LAN 192.168.188.1，网关指向上游 192.168.188.254；客户端网关/DNS 需指向 N1。首启已注入兜底 DNS 上游 `.254`，如解析失败查 `logread | grep dnsmasq`。
 - **U 盘先行**：先在 U 盘验证，确认 DNS/转发闭环后再写 eMMC。
 - **刷前备份**：eMMC 先 `openwrt-ddbr` 全盘备份，并 dump `boot0`/`boot1` 与 U-Boot 分区；factory 分区（无线校准）勿动。
-- **安装入口**：镜像已烤入晶晨宝盒（`luci-app-amlogic`），`/etc/config/amlogic` 预置 `write_bootloader=1`、`shared_fstype=btrfs`。安装会**覆盖 bootloader**（已授权）；宝盒「检查更新」报「无匹配 tag」是预期（在线升级刻意关闭），装固件靠上传本地 `.img.gz`。
+- **安装入口**：镜像已烤入晶晨宝盒（`luci-app-amlogic`），`/etc/config/amlogic` 预置 `amlogic_write_bootloader=0`、`shared_fstype=btrfs`，即**默认不覆盖 bootloader**（两步法第一步）。eMMC 起不来时再 `uci set amlogic.config.amlogic_write_bootloader=1` 后重装。宝盒「检查更新」报「无匹配 tag」是预期（在线升级刻意关闭），装固件靠上传本地 `.img.gz`。
 - **内核版本口径**：镜像跑 6.12.121（flippy），rootfs 原料自带 6.12.112 模块已被打包器剔除。
 
 ## 溯源件

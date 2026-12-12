@@ -1,6 +1,12 @@
 # 晶晨宝盒预置（覆盖插件自带默认值）。
-# 用途：本镜像唯一的 eMMC 安装 / 备份 / 恢复入口。用户决策（2026-12-12）：
-#   允许动 bootloader，故 amlogic_write_bootloader='1'。
+# 用途：本镜像唯一的 eMMC 安装 / 备份 / 恢复入口。
+#
+# bootloader 策略：两步法（2026-12-12 决定，取代同日上午的「允许写」授权）。
+#   上游 luci-app-amlogic 默认就是 0（不写）；写/不写只是安装脚本的第 1 个参数
+#   （auto_write_bootloader(): '0' → 'no'），不是安装前置。安装脚本自己会先
+#   dd 备份主区前 4MB 到 /root/BackupOldBootloader.img。
+#   步骤：先以 0 安装，重启验证 eMMC 能否启动（现役 U-Boot 与 packit 同谱系）；
+#   起不来再插 U 盘重装，把本项改成 1 后安装，一次写入。
 #
 # 关键前提（打包器写死，已实证）：packer 会在镜像内生成 /etc/flippy-openwrt-release
 #   （PLATFORM=amlogic / SOC=s905d / BOARD=n1），插件的平台白名单含 amlogic，
@@ -25,7 +31,7 @@ config amlogic 'config'
 	option amlogic_kernel_branch '6.12'
 	option amlogic_plugin_branch 'main'
 	option amlogic_firmware_config '1'
-	option amlogic_write_bootloader '1'
+	option amlogic_write_bootloader '0'
 	option amlogic_shared_fstype 'btrfs'
 
 # CPU 调度：旁路由常驻转发，schedutil 兼顾功耗与延迟（沿插件默认，不锁 performance）。

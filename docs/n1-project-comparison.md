@@ -154,7 +154,7 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 - **官方 feed 无此包**，三家都是 `git clone ophub/luci-app-amlogic` 后把内层 `luci-app-amlogic/` 目录塞进 `package/`。我们照此实现，并按 `AMLOGIC_REF` 钉 commit（`git fetch --depth 1 origin <sha>` 实测可用）。
 - 插件运行依赖 `/etc/flippy-openwrt-release`（`PLATFORM`/`SOC`/`BOARD`，白名单含 `amlogic`）。该文件**由 packit 生成**，run #30 镜像内已实证存在，故烤入插件不需要额外补文件。
 - `amlogic_shared_fstype` 必须是 **`btrfs`**：packit 的 `mk_s905d_n1.sh` 用 `btrfs + compress=zstd` 建 rootfs。nantayo 写 `ext4` 与其自身打包实际不符（声明 vs 实现），我们按实现写。
-- 我们这边多了一层矛盾：packit 的 img **自带 U-Boot**（`u-boot-2015-phicomm-n1.bin` + `n1-u-boot.bin.sd.bin`，`write_uboot_to_disk`），所以「允许宝盒安装」与「不动 bootloader」不可能同时成立。用户已裁决：**允许写 bootloader**，runbook 铁律 3 相应改写。
+- 我们这边多了一层矛盾：packit 的 img **自带 U-Boot**（`u-boot-2015-phicomm-n1.bin` + `n1-u-boot.bin.sd.bin`，`write_uboot_to_disk`），整盘刷 img 必写；但宝盒安装是自己解包复制，写不写由参数决定。2026-12-12 复核上游后定为**两步法**（先不写，起不来再写），详见 §9.1/§9.3，runbook 铁律 3 已同步。
 
 ### 8.2 旁路由 DNS 上游
 
@@ -168,3 +168,80 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 机理（run #30 rootfs 实证）：dnsmasq 的 `resolvfile=/tmp/resolv.conf.d/resolv.conf.auto` 由 netifd 从「带 DHCP/DNS 的接口」填充。单口旁路由的 lan 是 static、没有 WAN → 该文件恒为空 → 客户端虽拿到 N1 作 DNS，却**连国内域名都解析不了**。这条不会在「网关/DNS 指向 N1」的检查里暴露，必须单独 `nslookup` 验证（runbook 已加 7b 项）。
 
 两个参考项目把这件事留给了用户，所以照抄它们不会发现这个坑；我们因为预置了整套旁路由形态，反而必须自己补齐。
+
+## 九、专项：写 bootloader 的砖风险、运行期补 kmod（上游解法核查，2026-12-12）
+
+背景：§八 之后仍挂着两个"能装但会疼"的问题——①宝盒写 bootloader 有变砖风险；②装好之后不能靠 `apk` 补内核模块。用户问其他项目怎么解决，故把上游源码/文档/产物元数据逐条挖了一遍。**结论：上游既没有消除这两个风险，也没有打算消除；它们的做法是「把风险挪到可选分支 + 提供回滚通道」，以及「根本不走包管理器」。**
+
+### 9.1 写 bootloader：上游是「可选 + 先备份」，不是安装前置
+
+| 证据 | 位置 | 事实 |
+|---|---|---|
+| 插件默认值 | `luci-app-amlogic/root/etc/config/amlogic` | `option amlogic_write_bootloader '0'` —— **上游默认不写** |
+| 参数语义 | `root/usr/share/rpcd/ucode/luci.amlogic:149` `auto_write_bootloader()` | 空值或非 0 → `yes`；`0` → `no`。即配置成 `0` 时脚本收到 `no` |
+| 装前备份 | `root/usr/sbin/openwrt-install-amlogic:224` | `dd if=/dev/$EMMC_NAME of=/root/BackupOldBootloader.img bs=1M count=4`，**仅当文件不存在时执行**（重复安装不会刷新备份） |
+| 写/不写分支 | 同文件 `:430-469` | `AUTO_MAINLINE_UBOOT=yes` 才 `dd bs=1 count=444` + `bs=512 skip=1 seek=1`；`=no` 直接打印 `Did not change the original bootloader.` |
+| 镜像自带 U-Boot | packit `public_funcs:1900` `write_uboot_to_disk()` | 打包时已把 `n1-u-boot.bin.sd.bin` 写进 img 的 1 扇区起 + MBR 前 444 字节。**整盘刷 img 必写；宝盒安装才有得选** |
+| 上游冲突 | 英文 README「Automatically write bootloader: Recommended to enable」vs 默认值 `0` | 声明与实现不一致：嘴上推荐，出厂关掉 |
+
+上游的"砖后救援"链条（`documents/README.cn.md`）：
+
+- 10.6：`opkg upgrade` 不碰 kernel/kmod（标记保留）；装包失败时**强烈建议在编译时直接集成**。
+- 10.8.1：装前用 `openwrt-ddbr` 全盘备份安卓系统，`/ddbr/BACKUP-arm-64-emmc.img.gz`。
+- 10.8.2：黑屏/不进 U 盘 → USB Burning Tool + 短接点，擦 flash + 擦 bootloader 回安卓。
+- 10.9：写了主线 u-boot 后极少数设备停在 `=>`，需 TTL 焊 5–10K 上拉/下拉电阻。**上游承认写 u-boot 有独立故障模式，且解法是硬件级。**
+
+对我们的意义：
+
+1. 我们原先预置 `amlogic_write_bootloader '1'` 是照抄 nantayo 的选择，不是上游默认；Cloud-N1 与上游一致保持 `0`。现已改为 `0`（见 §9.3）。
+2. 「允许写」和「必须写」是两件事。现役 U-Boot 与 packit 同谱系（`u-boot-2015-phicomm-n1`），先不写、起不来再写，是一条**只用一次重启就能验伪**的路径；写坏了才是不可逆那一步。
+3. 上游只备份主区 4MB（`bs=1M count=4`），不含 `boot0`/`boot1`；我们 runbook 额外要求 dump boot0/boot1 + sha256，覆盖比上游更全，这条不要退。
+4. 无论写不写，TTL 与 ddbr 备份都在前置条件里——上游的救援链同样是"先有备份，再谈安装"。
+
+### 9.2 运行期补 kmod：上游根本不走包管理器
+
+产物元数据实证（run #30 rootfs，`lib/apk/db/installed`）：
+
+```
+P:kernel
+V:6.12.112~352671a966232af16d8469d81bc0a99a-r1
+--
+P:kmod-tcp-bbr
+V:6.12.112-r1
+D:kernel=6.12.112~352671a966232af16d8469d81bc0a99a-r1
+```
+
+而镜像里真正运行的内核是 packit 注入的 `6.12.121-flippy-95+o`（`tcp_bbr.ko` 的 vermagic 原文：`vermagic=6.12.121-flippy-95+o SMP preempt mod_unload aarch64`）。三重错位：
+
+1. **依赖钉死 kernel hash**：kmod 包依赖 `kernel=6.12.112~352671a9…-r1`，这个 hash 由本仓库 `.config` 决定；官方源按 `kmods/6.12.112-1-67e205f2…/` 分目录，hash 不同 → 跨源求解直接失败（`unsatisfiable constraints`）。
+2. **版本错位**：apk 数据库认为内核是 6.12.112，实际跑 6.12.121-flippy。即使强行把官方 ko 塞进去，`/lib/modules/6.12.112/` 也不是 `uname -r` 会去找的路径。
+3. **ABI 错位**：flippy 内核是自定义 config 编译，官方 ko 的 vermagic/符号 CRC 都对不上，`insmod` 会拒绝（`invalid module format`）。
+
+上游的解法（`unifreq/openwrt_packit` 的 `files/openwrt-kernel`）：
+
+```sh
+kernel_list=("boot" "modules")        # amlogic 还多一个 dtb-amlogic
+...
+rm -rf /lib/modules/*
+tar --no-same-owner -xf ${P4_PATH}/modules-${kernel_name}.tar.gz -C /lib/modules
+```
+
+即**内核三件套整包替换**：`boot-<ver>.tar.gz` → `/boot`、`dtb-amlogic-<ver>.tar.gz` → `/boot/dtb`、`modules-<ver>.tar.gz` → `rm -rf /lib/modules/*` 后全量解开。模块从来不是"装"进去的，是"跟着内核一起换"进去的。
+
+配套事实：
+
+- ophub 文档 10.6 原文：源里包的内核版本比本机新时安装会失败，**强烈建议编译时直接集成**；snapshot 下 kernel/kmod 被标记保留，`opkg upgrade` 不尝试升级。
+- flippy `modules-6.12.121-flippy-95+o.tar.gz` 共 **2971 个 `.ko`**，自带 `modules.dep`/`modules.builtin`；`tun`、`wireguard`、`ntfs3`、`tcp_bbr`、`nf_tables`、`nft_ct`、`nft_nat`、`xt_NFQUEUE` 都在，`ext4`/`vfat`/`exfat`/`fuse`/`usb-storage`/`sd_mod` 是 builtin。也就是说常用能力**在镜像里已经齐了，缺的是"去查"，不是"去装"**。
+- 生态里的另外两条路：官方/第三方固件自建**与固件同一次构建**的 kmod 源（hash 对得上，才能 `apk/opkg install`）；或 `CONFIG_ALL_KMODS=y` 全量编入（体积不可接受）。`--force-depends` 只是骗过求解器，加载仍会失败。
+
+对我们的纪律（建议写入 runbook）：
+
+1. 运行期缺模块，先 `find /lib/modules/$(uname -r) -name '<name>.ko*'`，再 `grep <name> /lib/modules/$(uname -r)/modules.builtin`；有就 `modprobe`，没有才是真缺。
+2. 真缺 → 换含该模块的 flippy 内核 tag（整包升级），或自编同版本内核+模块；不要在设备上 `apk add kmod-*`。
+3. 构建期 `.config` 里的 `kmod-*` 也不要当成"模块供给"：packit 会 `rm -rf ./lib/modules/*` 再注入 flippy 模块，烤进去的 `.ko` 全被丢掉，apk 记录却还留着 → `apk fix`/`apk upgrade` 可能把官方 6.12.112 的 ko 重新写回 `/lib/modules/6.12.112/`，凭空造出一个"旧模块目录"。这是比缺模块更隐蔽的坑。
+
+### 9.3 处置（2026-12-12 已定）
+
+- `amlogic_write_bootloader` 由 `1` 改为 **`0`**：先不写装 eMMC，起不来再改 `1` 重装（两步法）。已同步 `files/etc/config/amlogic`、runbook 铁律 3 与阶段三、kit README、`n1-build-design.md`。
+- runbook 新增「阶段四：运行期纪律」：禁止 `apk add kmod-*`、禁止全量 `apk upgrade`、缺模块先 `find`/`grep modules.builtin` 再 `modprobe`、内核升级只走三件套整包。
+- 仍待实机验证：U 盘启动（本轮改动不影响）、eMMC 两步法第一步的实际启动结果。

@@ -141,7 +141,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 6. 默认路由：`192.168.188.254` 写入 `/etc/config/network` 的 route 段；沿用现役两条静态路由（`.199.0/24`、`.177.0/24`）。
 7. apk 源切清华镜像（`/etc/apk/repositories.d/distfeeds.list`）。
 8. 时区 `Asia/Shanghai`，chrony 多源 + iburst。
-9. `files/etc/config/amlogic`：预置 `write_bootloader=1`、`shared_fstype=btrfs`、`kernel_tags=kernel_flippy/kernel_branch=6.12`，并把 `firmware_repo` 指到本仓库、tag 关键字设为永不命中（在线升级刻意关闭）。
+9. `files/etc/config/amlogic`：预置 `amlogic_write_bootloader=0`（两步法：先不写，起不来再写；上游默认亦为 0）、`shared_fstype=btrfs`、`kernel_tags=kernel_flippy/kernel_branch=6.12`，并把 `firmware_repo` 指到本仓库、tag 关键字设为永不命中（在线升级刻意关闭）。
 10. 注释说明：现役 `/etc/config/{network,dhcp,firewall}` 只作对照，不整文件导入。
 
 ## 产物 kit：`n1-flash-kit/`
