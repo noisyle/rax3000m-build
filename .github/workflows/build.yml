@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: build-rax3000m-nand-imrt-${{ github.ref }}
+  group: build-rax3000m-nand-mtk-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -164,6 +164,10 @@ jobs:
           need '^CONFIG_USE_APK=y' 'apk 包管理器（换源脚本依赖 apk 源列表）'
           need '^CONFIG_PACKAGE_kmod-tcp-bbr=y' 'BBR 走 kmod 包'
           need '^CONFIG_TARGET_ROOTFS_INITRAMFS=y' 'recovery 件产出前提'
+          need '^CONFIG_PACKAGE_kmod-nft-offload=y' 'kmod-nft-offload（flow_offloading_hw 的 fw4 flowtable 内核支撑）'
+          need '^CONFIG_PACKAGE_kmod-nft-fullcone=y' 'kmod-nft-fullcone（luci-app-turboacc-mtk 硬依赖，闭源树包）'
+          need '^CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' 'luci-app-mtwifi-cfg（闭源无线 LuCI 管理页）'
+          need '^CONFIG_PACKAGE_chrony=y' 'chrony（overlay #3/#8 NTP 方案配套）'
           need '^CONFIG_PACKAGE_kmod-mt_wifi=y' '闭源 mt_wifi 内核模块'
           need '^CONFIG_PACKAGE_kmod-conninfra=y' 'conninfra 内核模块'
           need '^CONFIG_PACKAGE_kmod-warp=y' 'warp 内核模块'

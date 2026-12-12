@@ -91,8 +91,14 @@ uci -q delete dropbear.main._direct
 #    UPnP 是 NAT 打洞服务，家庭网默认不常开；Phase D 确认有 NAT 需求时
 #    在 LuCI「服务→通用即插即用」开启（或 uci set upnp.config.enabled='1'）。
 #    config 段若被 defconfig 缺省则由本行显式落 enabled=0，双保险。
-uci -q set upnp.config.enabled='0'
-/etc/init.d/miniupnpd disable 2>/dev/null
+#    [ -x ] 防卫（2026-12-12 mtk 分支加固）：包不在（纯基线/未来瘦身）时
+#    跳过整段——本脚本被 boot 以子 shell source，裸命令 127 退出会中断
+#    后续 #7/#8 且脚本不自删（每次开机重试），同 #3 sysntpd 防卫思路。
+if [ -x /etc/init.d/miniupnpd ]; then
+    uci -q set upnp.config.enabled='0'
+    /etc/init.d/miniupnpd disable
+    logger -t 99-rax3000m-custom "miniupnpd 已预置为默认关"
+fi
 
 # 7) MTK 硬件转发开（2026-12-08 项目目标「集成 MTK 相关优化」，mzwrt 固件同款默认）
 #    flow_offloading（软件）+ flow_offloading_hw（MT7981 PPE 硬件 NAT）+ packet_steering

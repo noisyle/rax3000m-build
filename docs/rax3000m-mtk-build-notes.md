@@ -231,3 +231,43 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 | 工作流 name / step name / kit README | `MTK closed stack` / `Clone pinned MTK closed-stack source` / 去掉个人与项目名 | 用户可见标识统一；源码 clone URL 与技术溯源（commit 哈希）属事实记录，保留 |
 
 改名时未触发过构建、未创建过 release tag 或 artifact，因此无历史产物需要迁移。
+
+## 九、构建前工作流初筛（2026-12-12，触发构建前最后一轮静态检查）
+
+方法：workflow 全文通读 + 全部锚点（源码文件、包名、Kconfig 符号、产物名）对 shiyu 树 `f2a62c9` 远程逐字核对 + `.config` 种子逐符号核对 + main 成熟细节对照。**全部断言只在静态层验证，未编译。**
+
+### 9.1 已实证通过（无需改动）
+
+| 检查项 | 证据 |
+|---|---|
+| 驱动三件 tarball 的 `PKG_SOURCE`/`PKG_HASH` 锚点逐字一致 | `package/mtk/drivers/{mt_wifi,conninfra,warp}/Makefile` 远程抓取比对 ✓ |
+| 内核版本锚 | `target/linux/generic/kernel-6.12` = `LINUX_VERSION-6.12 = .121` ✓ |
+| 设备定义与产物名 | `image/filogic.mk` `Device/cmcc_rax3000m` 走 common 模板（`sysupgrade.itb` + `-recovery.itb`）；`nand-ddr4` ARTIFACT 已删（kit 不收引导件的前提成立）✓ |
+| mt_wifi 依赖链四包全部真实存在 | `kmod-mt_wifi`（`define KernelPackage/mt_wifi`）；`wifi-dats`（`drivers/wifi-profile/Makefile` L63 同文件多包）；`l1util`（`applications/l1parser/Makefile` L31）；`kmod-mediatek_hnat`（shiyu 追加进官方 `package/kernel/linux/modules/netdevices.mk` L2319——目录名搜不到、全树 .mk 搜到的最后一处）✓ |
+| mt_wifi 的 MTK Kconfig 符号 | `CONFIG_MTK_MT_WIFI_DRIVER_VERSION_7673`（Makefile 内嵌 config 段 L294/L312）与 `CONFIG_MTK_MT_WIFI_FIRMWARE_PATH_MT7981`（install 段 L361 引用）✓ |
+| feeds | 与官方同 commit（packages/luci/routing/telephony/video），仅 URL 正常化 ✓ |
+| Download/Compile/kit/体积闸/Release 各步 | 与 main run#25/26 成熟写法一致 ✓ |
+| 钉线机制可行性 | target DEFAULT_PACKAGES（`fitblk wpad-openssl uboot-envtools mtk-smp l1util hnat-detect`）与设备 DEVICE_PACKAGES（`kmod-usb3 automount f2fsck mkf2fs`）都**不含 mt76 三件套**——mt76 是普通可选包，`.config` 显式 not-set 即真实排除，不存在 `select` 强制回填路径 ✓ |
+| PARTSIZE | 两边种子都不写、同走 target 默认 = 与 main 刷入实证布局对齐 ✓ |
+| `wpad-openssl`/`libustream-openssl` 等 target 默认包 | target.mk `DEFAULT_PACKAGES` 自动带入，种子无需显式行 ✓ |
+
+### 9.2 发现并已修复
+
+| # | 问题 | 后果（若不修） | 修复 |
+|---|---|---|---|
+| 1 | `.config` 种子缺 `CONFIG_TARGET_ROOTFS_INITRAMFS=y` | Verify 断言依赖它；依赖「default y if USES_INITRAMFS」的默认值推断（main 同款断言跑绿过、官方与 shiyu 的 `config/Config-images.in` 逐字一致，大概率会过，但一旦不过就是红灯） | 种子显式补行（对 main 种子「没写行、靠默认值」的加固），Verify 断言保留 |
+| 2 | overlay `99-custom` #6 miniupnpd 两行无 `[ -x ]` 防卫，而纯基线不含 miniupnpd 包 | 首启 `/etc/init.d/miniupnpd disable` 127 退出 → 脚本中断：**#7 硬件转发、#8 chrony 全部失效**，且脚本不自删、每次开机重试（同文件 #3 sysntpd 有防卫，注释自己写了这个机制） | #6 整段收进 `if [ -x ]`；`.config` 同时补 `miniupnpd-nftables=y`（main 主路由身份定编同名包，「烤入但默认关」） |
+| 3 | `.config` 缺 `kmod-nft-offload`（overlay #7 `flow_offloading_hw` 的 fw4 flowtable 内核支撑；main 种子有、main Verify 有断言） | 构建不红，但刷机后 #7 硬件转发静默无效 | `.config` 补行 + Verify 补断言 |
+| 4 | `.config` 缺 `kmod-nft-fullcone`（`luci-app-turboacc-mtk` 的 `LUCI_DEPENDS +kmod-nft-fullcone` 硬依赖，包在 `package/emortal/nft-fullcone`） | DEPENDS 会自动带入，不补不炸；但「种子显式 + Verify 断言」是本仓库纪律，自动带入的符号无早失败守门 | `.config` 补行 + Verify 补断言 |
+| 5 | `.config` 缺 `chrony`/`luci-app-chrony`（overlay #3「NTP 交给 chrony」+ #8 境内上游全引用它；main 定编烤入件） | #3 的 sysntpd 停用失效（busybox NTP 继续跑，NTP 体验回退）、#8 写孤儿配置 | `.config` 补两行 + Verify 补 chrony 断言 |
+| 6 | concurrency group 残留旧名 `build-rax3000m-nand-imrt-`（immortalwrt 改名遗漏） | 无功能影响，纯标识漂移 | 改为 `build-rax3000m-nand-mtk-` |
+
+### 9.3 记录在案、不改动（行为待实机验证项）
+
+- **fw4 `flow_offloading_hw` 与闭源 HNAT 的叠加**：#7 同时开 fw4 flowtable 与闭源 mtk_hnat，社区已知两者共存有路径混淆风险；§7.3 已列「shiyu firewall4 补丁与 fw4 兼容性未验证」。首刷后观察 `hw_ptr` 命中与吞吐，异常则 `flow_offloading_hw=0` 关闭（HNAT 独立生效）。`luci-app-turboacc-mtk` 页面即开关。
+- **`zz-rax3000m-passwall` overlay 与 rc.local 的 passwall 段保留**：全程 `-q` 防卫、无包时静默跳过，为阶段 2（烤 PassWall）省一步；与「首版纯基线」口径不冲突——基线指不含 PassWall 本体。
+- **INITRAMFS 默认值机制未追到根**（`USES_INITRAMFS` 的赋值来源未定位）；判定依据是「官方树与 shiyu 树 config/ 逐字一致 + main 同款断言 20+ 次绿」两个实证，风险已由种子显式行消除。
+
+### 9.4 初筛后状态
+
+四个文件改动（`.config` +15、workflow +6/-1、overlay +8/-2），未触发构建。下次构建重点观察项不变（§八末段），另加：defconfig 后 Verify 的 4 条新断言、`kmod-nft-fullcone` 是否如 DEPENDS 预期出现在 manifest。
