@@ -196,6 +196,6 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 发现的风险点（非恶意，但需处置）：
 
 - **`autocore-arm` 含一个改 root 口令的 rpcd 方法**（`luci` 脚本 `setPassword`，经 `shellquote` 后调 `busybox passwd`）。该包来自 ImmortalWrt 上游，不在默认包内，纯基线不选即不进固件。
-- **闭源部分无法审计**：`mt79xx*.tar.xz` 与仓库内 70 个无线固件 blob 只能做完整性校验，不能读源码。这是选闭源路线的固有代价，信任对象是 MediaTek / hanwckf，shiyu 只是转存。
+- **闭源部分无法审计**：`mt79xx*.tar.xz` 与仓库内 69 个无线固件 blob 只能做完整性校验，不能读源码。这是选闭源路线的固有代价，信任对象是 MediaTek / hanwckf，shiyu 只是转存。
 
 未覆盖：`package/mtk` 下约 180 个 `.c/.h` 与 406 个 `999-*` 补丁的逐行阅读；二进制 blob 与 hanwckf 原始发布件的哈希比对。
