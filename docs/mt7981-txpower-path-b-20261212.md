@@ -1,192 +1,149 @@
-# MT7981 发射功率提升工程方案（路径 B）——改动范围与原理
+# MT7981 发射功率提升工程方案（路径 B）——v2 修订版
 
-> 2026-12-12 定稿。前置实测见本文 §1（全部数据来自 RAX3000M-NAND 实机 +
-> mt76 39c960c3 源码静态分析）。结论：**驱动内存副本改写**是唯一有效杠杆，
-> 法规表路径（fake regdb）已被探针实证死亡。
+> **修订记录**：v1（EEPROM 字节改写）经代码审查作废——0x464-0x485 实为
+> `MT_EE_TX0_POWER_6G_V2`(0x465) 起的 6G 区，本机无消费者，且 per-rate SKU
+> 的真实来源根本不是 EEPROM 字节区。v2 基于 mt76 39c960c3 源码调用链完整
+> 追踪重写，公式精确复现全部实测值（2G 全表 34 / 5G VHT80 41 / OFDM 45）。
+> 补丁实现于 `patches-openwrt/mt76/999-rax3000m-txpower-boost.patch`（v2）。
 
 ---
 
 ## 0. 结论速览
 
-| 项 | 值 |
+| 项 | v2 值 |
 |---|---|
-| 手段 | mt76 驱动补丁：EEPROM 载入后、上传固件前，在驱动内存副本中改写功率校准字节 |
-| 量级 | 2.4G 17→20dBm（**+3dB**）；5G 20.5→22.5dBm 起步（**+2dB**，可阶梯试到 +3.5） |
-| 改动范围 | 仅 1 个补丁文件（`package/kernel/mt76/patches/`）+ 我们的 `.config` 不动 |
-| 闪存 | **不写**（factory 分区原样）——回滚 = 模块参数关掉或卸补丁，重启即净 |
-| 远端收益 | 2.4G RSSI -67→约 -64dBm，ping 抖动 52±40ms → 约 45±30ms（「略稳」级） |
-| 5G 远端 | 无解（缺口 >20dB，+2~4dB 从「扫不到」到「还是扫不到」） |
-| 风险 | EVM 恶化/PA 未表征区/温升 +2~4°C；2.4G 超 20dBm EIRP 违反 CN 法规（灰色） |
+| 手段 | `mt7915_mcu_set_txpower_sku()` 处回收 path_delta（双链 MIMO 合成修正，+3dB/流） |
+| 2.4G | 默认开：SKU 基线 34→40（17→**20dBm/流**），模块参数 `txpower_boost_2g` |
+| 5G | 默认关：`txpower_boost_5g=1` 时 40→46（**阶梯验证后再启用**） |
+| EEPROM/factory | **零写入**（v1 字节循环删除） |
+| 参数语义 | 0444，probe 一次性读取；回滚 = `modprobe mt7915e txpower_boost_2g=0`（模块重载） |
+| 预期 | 远端 2.4G RSSI -67→约 -64dBm，ping 抖动 52±40 → 约 45±30ms |
 
 ---
 
-## 1. 原理：功率管线的完整证据链
+## 1. 机制（源码级，全部实测值精确复现）
 
-### 1.1 三层模型与本机实测真相
-
-功率约束链理论上是 `min(EEPROM 校准表, 法规表)`，但本机实测推翻了「法规表参与」：
-
-| 实验 | 2.4G SKU 表 | 5G 名义功率 | 结论 |
-|---|---|---|---|
-| CN 基线（2.4G 限 20 / 5G ch149-161 限 33） | 全速率 34 = **17dBm** | 27dBm | — |
-| `iw reg set BO`（5G 低段限 30） | 34 不变 | 27 不变 | 5G 不看法规表 |
-| `iw reg set US`（**2.4G 限 30dBm**） | **34 不变** | 27 不变 | **2.4G 也不看法规表** |
-
-→ 本固件栈的数据帧功率 = **纯 EEPROM 出厂校准值**。伪造 regulatory.db（路径 A）
-无论怎么改，固件 SKU 层根本不读它。唯一约束是 EEPROM。
-
-### 1.2 EEPROM 实测解码（debugfs 全量转储 + 与 SKU 表交叉验证）
-
-`/sys/kernel/debug/ieee80211/phy*/mt76/eeprom`（驱动内存副本，内容与
-`/dev/mtd2 "factory"` 一致）中找到的功率字节：
-
-| 区域 | 字节值 | 换算 | 对应 SKU 表实测 |
-|---|---|---|---|
-| 0x462-0x484（2.4G 功率块） | 0x24 / 0x22 交替 | 18 / 17 dBm | 全速率统一 34 = 17dBm（两条链路取 min）✓ |
-| 0x441-0x450（5G 每链路块，stride 5） | 链路0 = 0x29 (20.5)，链路1 = 0x28 (20) | 20.5 / 20 dBm | VHT80 mcs0 = 41 = 20.5dBm ✓ |
-
-对照：兄弟板卡（同为 MT7981 的小米 AX3000T 等）2.4G 普遍校准到 0x28 (20dBm)。
-**RAX3000M 是 CMCC 出厂刻意压到 17dBm**（成本板散热/PA 设计保守）。
-
-⚠ 两个待定钉细节（补丁开发首日一行 debug print 解决）：
-- 0x462-0x484 块内 0x24/0x22 的逐字节语义（链路维 vs 逐速率维）；
-- OpenWrt 对 mt76 快照可能携带本地补丁，V2 偏移定义与上游 header
-  （`MT_EE_TX0_POWER_*_V2 = 0x441/0x445`）可能有 ±几字节的偏移差。
-  5G 块与 V2 定义吻合良好，2G 块以实测为准。
-
-### 1.3 「iw 显示 20/27」是假象
-
-hostapd/LuCI 显示的 20dBm/27dBm 是**名义值**（hostapd 按 regdom 上限设置的
-`power_level`），只进控制帧策略和 UI；数据帧实际功率由固件 SKU 表执行
-（即 §1.2 的 17/20.5dBm）。这就是「LuCI 拉功率无效果」的机制解释。
-
-### 1.4 数据通路（补丁视角）
+### 1.1 per-rate SKU 表生成链（mt76 39c960c3）
 
 ```
-开机 probe
- → mt7915_eeprom_load()
-     ← NAND: /dev/mtd2 "factory" 读入 → 驱动内存副本 dev->mt76.eeprom.data
- → [补丁插入点] mt7915_eeprom_boost_txpower()   ← 唯一改动点
- → mt7915_eeprom_parse_hw_cap() / MCU 初始化
-     mt76_connac_mcu_set_rate_tx_power()
-       ├ mt7915_eeprom_get_target_power()   ← 读的已是改写后的副本
-       ├ mt7915_eeprom_get_power_delta()    ← (0x7d3 EN 位=0，未启用，不参与)
-       └ build_sku() → MCU CMD → WM 固件按表发射
+mt7915_mcu_set_txpower_sku()                          # 信道生效时执行
+  tx_power = mt76_get_power_bound(mphy, hw->conf.power_level)
+           = mt76_get_sar_power(conf.power_level × 2) − mt76_tx_power_path_delta(2 链)   # −6
+  la[] 全部填充 tx_power（无 DTS power-limits 节点 → get_rate_power_limits 原样透传）
+  la 表发给固件（TX_POWER_LIMIT_TABLE_RATE）
+    → 固件叠加内部 per-rate 修正（+0.5~+2.5dB 观测）→ txpower_sku debugfs 所见
+
+conf.power_level ← chan->max_power ← __mt7915_init_txpower()：
+  chan->max_power = min(max_reg_power(法规域), ceil((EEPROM_target_合成 + path_delta) / 2))
+  其中 EEPROM_target_合成 = max over chains of mt7915_eeprom_get_target_power()
 ```
 
-关键事实：**驱动内存副本是 WM 固件功率表的唯一来源**。改它 = 改全部；
-而 `txpower_sku` debugfs 节点直接向 MCU 查询在用表值——天然就是验证探针。
+### 1.2 数值复算 vs 实测
+
+| band/信道 | 计算 | 结果 | 实测 txpower_sku |
+|---|---|---|---|
+| 2.4G ch1 | min(20[CN], 24[0x29=41,+6,/2]) = 20 → 2×20−6 = **34** | 17dBm/流 | 全表 34 ✓ |
+| 5G ch157 | min(33[CN], 23[0x28=40,+6,/2]) = 23 → 2×23−6 = **40** | 20dBm 基线 | VHT80 mcs0 41、OFDM 45（固件修正 +0.5~+2.5dB）✓ |
+
+**关键结论**：2.4G 的 17dBm 来自「**法规域 20dBm ×2 − 双链合成修正 3dB**」的
+驱动层算术，EEPROM 的 per-rate 字节区在此链路零参与。回加 path_delta 即精确
+还原 +3dB，其余环节（法规层、固件修正、TSSI）全部原样。
+
+### 1.3 v1→v2 修正记录（2026-12-12 代码审查采纳）
+
+1. v1 的 EEPROM 字节循环（0x464-0x485）按钉线版头文件实为 `MT_EE_TX0_POWER_6G_V2`
+   (0x465) 起的 6G 功率区——RAX3000M 无 6G、该区无消费者，2G 提升不会发生。
+   2G 的真实取值路径是 `get_target_power` 读 `eeprom[0x441+chain]`（0x29=20.5dBm，
+   本已够用），与 per-rate SKU 无直接映射。**（审查第 1 条，成立，v2 弃用该路径）**
+2. v1 的 `module_param(..., 0644)` + 「运行期可关闭」表述误导——参数 probe 时
+   一次性读取，sysfs 写入不回滚已构建的 SKU。v2 改 **0444** 并以模块重载为
+   唯一回滚路径（mt7915e 为 kmod 包 = .ko 模块，rmmod 可行）。**（审查第 2 条，成立）**
+3. v1 的 5G 循环把低于 0x2d 的字节一律抬平（抹平信道组差异）且未做合规账。
+   v2 改**加性补偿**（固件 per-rate 修正原样保留），5G 默认关、仅 ch157 域
+   (5725-5850，CN EIRP 33dBm) 下评估启用；36-48 低段域(23dBm) 启用会超规，
+   已写入操作警告。**（审查第 3 条，成立）**
+4. 探针唯一化：`txpower_sku`（固件 TMAC 表）与 `iw txpower`（mac80211 运营值，
+   走 `mt76_get_txpower`）与 `mphy->txpower_cur` 是三个不同的数，判据只认
+   `txpower_sku` + dmesg boost 行。**（审查第 4 条，采纳）**
+5. 另一处自纠：v1 的「法规表不参与（US/BO 探针）」结论作废——探针未触发
+   信道重建，SKU 表是陈旧值；真实机制下 regdom 经 `chan->max_power` 参与
+   2.4G 约束（本方案不动法规层，只回收合成修正，故不受影响）。
 
 ---
 
 ## 2. 改动范围
 
-### 2.1 核心（唯一必改件）：mt76 驱动补丁
+### 2.1 补丁（mt7915/mcu.c，+41 行）
 
-文件：`package/kernel/mt76/patches/399-mt7981-txpower-boost.patch`
-（OpenWrt 树内 mt76 位于 `package/kernel/mt76`，patch 目录自动套用）
+- 头部注释块：机制、预期值、参数语义、回滚命令
+- `txpower_boost_2g`（默认 **true**）/ `txpower_boost_5g`（默认 **false**），
+  `module_param(..., bool, 0444)`
+- `set_txpower_sku` 中 `get_power_bound()` 之后：按当前 band 回加
+  `mt76_tx_power_path_delta(hweight16(chainmask))`，并 `dev_info` 打印抬升证据行
 
-改动内容（约 40 行）：
-
-```c
-/* mt7915/eeprom.c 增补 */
-static bool txpower_boost = true;           /* 模块参数，运行期可关 */
-module_param(txpower_boost, bool, 0444);
-
-#define BOOST_2G_NEW 0x28   /* 20 dBm：对齐兄弟板卡校准值 */
-#define BOOST_5G_NEW 0x2d   /* 22.5 dBm：第一步阶梯 */
-
-static void mt7915_eeprom_boost_txpower(struct mt7915_dev *dev)
-{
-	u8 *eeprom = dev->mt76.eeprom.data;
-	int i, n = 0;
-
-	if (!txpower_boost || !is_mt7981(&dev->mt76))
-		return;
-
-	/* 只升不降、跳过 0x00 填充字节；偏移以 debug print 定钉为准 */
-	for (i = 0x462; i <= 0x484; i++)          /* 2.4G 块 */
-		if (eeprom[i] && eeprom[i] < BOOST_2G_NEW) { eeprom[i] = BOOST_2G_NEW; n++; }
-	for (i = 0x441; i <= 0x450; i++)          /* 5G 每链路块 */
-		if (eeprom[i] && eeprom[i] < BOOST_5G_NEW) { eeprom[i] = BOOST_5G_NEW; n++; }
-
-	dev_info(dev->mt76.dev, "txpower boost: %d bytes raised (RAM copy only)\n", n);
-}
-```
-
-调用点：`mt7915_eeprom_init()` 中 `mt7915_eeprom_load()` 成功之后、
-`parse_hw_cap()` 之前（此窗口内副本尚未被任何消费者读取）。
-
-集成方式：
-- 补丁文件进我们 build 仓库（main 分支），CI 自动套用，产物命名/体积闸不变；
-- 体积代价 ~2-4KB（15744KiB 硬顶余量充足）；
-- 无 kmod ABI 变化（不改版本串）；mt76 快照升级时可能需 rebase（维护项）。
-
-### 2.2 明确不改的东西（均经实证或论证排除）
+### 2.2 明确不改
 
 | 不改 | 理由 |
 |---|---|
-| regulatory.db / regdom | §1.1 探针实证固件 SKU 层不读法规表 |
-| hostapd txpower 配置 | 名义值（§1.3），对数据帧无效 |
-| factory 分区（mtd2） | 驱动内存副本已足够；写 flash 引入变砖面且无增益 |
-| RATE_DELTA 表（0x7d3/0x81e） | EN 位 = 0，未启用，不参与功率计算 |
-| TSSI 校准/precal 组 | 闭环温控系数与功率目标解耦；动了反而可能打架 |
-| country=CN uci 预置 | 保持合规域声明不变（灰色操作发生在驱动层，无需伪装域） |
+| EEPROM 字节 / factory 分区 | 链路无消费者，写了也白写（v1 教训） |
+| regdom / chan->max_power / DTS | 法规层保持原样；2.4G 超限为灰色操作记录在案 |
+| 固件 per-rate 修正 | 加性补偿自动保留相对关系，无抹平 |
+| hostapd / uci 无线配置 | 与本补丁正交 |
 
-### 2.3 可选变体：直接改 flash（不推荐）
+### 2.3 回滚（唯一有效路径）
 
-`mtd_write` 改写 mtd2 对应字节同样生效（驱动每次 probe 从 flash 重读）。
-**不推荐**理由：factory 分区含 MAC 地址/射频校准全量数据，误写无回滚；
-且 achieve 同样效果只需要驱动层字节改写。仅当「不想维护补丁」时才考虑，
-并须先 `dd if=/dev/mtd2 of=/tmp/factory.bak` 全量备份。
+```sh
+# 现场（模块重载）
+wifi down; rmmod mt7915e
+modprobe mt7915e txpower_boost_2g=0 txpower_boost_5g=0
+wifi up
+# 持久化
+echo "mt7915e txpower_boost_2g=0" > /etc/modules.d/mt7915e && reboot
+```
 
----
-
-## 3. 量级预期与物理风险
-
-### 3.1 收益账
-
-| 项 | 现值 | 提升 2.4G 后 | 预期体感 |
-|---|---|---|---|
-| 2.4G 数据帧功率 | 17dBm | 20dBm（+3dB = 2×） | 远端 RSSI -67→-64 |
-| 远端 ping（平板实测） | 52ms ±40 | 约 45ms ±30 | 「略稳」，有感但非质变 |
-| 5G 远端覆盖 | 扫描消失 | +2~3.5dB 仍 < -80 | **无解，不变** |
-
-### 3.2 风险清单
-
-1. **EVM/误码**：0x22→0x28 超出本板出厂表征点。同为 MT7981 的兄弟板在
-   0x28 正常工作 → 硅片余量大概率足够；但「本板 PA 网络 + 散热」的组合
-   未经验证。表现：高 MCS 吞吐不升反降（近场 iperf 对比即可检出）。
-2. **温升**：PA 功耗 ∝ 功率，+3dB 约 +2×电流 → 满载 +2~4°C。
-   RAX 无风扇、屏蔽罩内散热受限，夏季高温需复测。
-3. **TSSI 适配**：闭环校准的目标点被抬高后，补偿范围外移，极端温度下
-   实际发射功率可能偏离目标（这是「阶梯试探」而非一步到位的原因）。
-4. **合规**：CN 2.4G EIRP 上限 20dBm。EEPROM 17dBm 时 EIRP ≈ 20~22dBm
-   （+天线增益），改 20dBm 后 EIRP 明确超限。干扰邻居的道德/执法风险自担。
-5. **芯片寿命**：连续满功率长流下 PA 老化加速——家用场景实际影响可忽略。
+mt7915e 为 kmod 包（.ko 模块），rmmod 可行；sysfs 写参数无效（0444 + probe 一次性）。
 
 ---
 
-## 4. 实施顺序（每步可独立回滚）
+## 3. 量级与合规
 
-1. **定钉**（开发首日）：补丁 v0 = 只加 debug print（打印 0x440-0x490 区
-   逐字节 + get_target_power 的返回值），dmesg 对照 SKU 表 → 钉死偏移映射。
-2. **补丁 v1（仅 2.4G）**：0x22→0x28（+3dB）。模块参数 `txpower_boost`
-   可在 `/etc/modules.d/` 传参关闭，实现 A/B 对照。
-3. **验收三件套**：
-   - `cat .../phy0/mt76/txpower_sku` → 全速率 34→40；
-   - 平板远端房间复测 RSSI + ping（对照基线：-67dBm / 52ms±40）；
-   - 近场 iperf3（高 MCS 吞吐不得下降 = EVM 未恶化）+ 温度读数对比。
-4. **补丁 v2（5G，视 v1 结果）**：0x28→0x2d（+2dB）起步，同法验收；
-   有效再试 0x30（24dBm）。注意高 MCS 的 backoff 字节同步保留相对关系
-   （补丁只抬基线，不抹平 backoff）。
-5. **回滚**：`txpower_boost=0`（或卸补丁重编）→ 行为与原厂逐位一致；
-   flash 全程未动。
+### 3.1 2.4G（默认开）
+
+- 每流 17→20dBm（+3dB）；双链合成 23dBm；按 3dBi 天线假设 EIRP ≈ 26dBm，
+  **超 CN 2.4G 20dBm 上限 ~6dB**——灰色操作，记录在案，用户自担
+- EVM 风险低：EEPROM target 0x29(20.5dBm) 合成本来就是 24dBm 出厂设计点，
+  20dBm/流在表征区内（比 v1 假设的「越区改写」安全）
+
+### 3.2 5G（默认关，阶梯验证）
+
+- `txpower_boost_5g=1`：ch157 域(5725-5850, CN EIRP 33dBm) 每流 20→23dBm，
+  合成 26dBm + 3dBi ≈ 29dBm EIRP < 33 ✓
+- ⚠ 5G 若日后挪到 36-48 段（CN EIRP 23dBm），必须先 `txpower_boost_5g=0`，
+  否则超规——写入刷机后配置注释
+- PA/EVM 风险高于 2.4G（高 MCS 首当其冲），近场 iperf 验收不过即关
+
+### 3.3 其他风险
+
+温升 +2~4°C 级（满载）；远端 5G 覆盖无解（链路缺口 >20dB）不变。
+
+---
+
+## 4. 验收（探针唯一化）
+
+| 判据 | 探针 | 预期 |
+|---|---|---|
+| 补丁生效证据 | `dmesg \| grep "txpower boost"` | `2.4G SKU base 34 -> 40 (0.5dBm)` |
+| SKU 表 | `cat /sys/kernel/debug/ieee80211/phy0/mt76/txpower_sku` | 2.4G 全速率 34→**40**；5G 默认不变 |
+| 覆盖 A/B | 平板远端房间复测 | RSSI -67→约 -64；ping 52±40 → 约 45±30 |
+| EVM 无恶化 | 近场 iperf3 高 MCS 吞吐 | 不降（降则关 boost 复测归因） |
+| 温度 | `cat /sys/class/thermal/thermal_zone*/temp` 对比 | 满载 ≤ +4°C |
+
+⚠ `iw dev ... info | grep txpower` 与 `iw phy` 显示值是 mac80211 信道功率
+（mt76_get_txpower 运营值），**不随本补丁变化，不作判据**。
 
 ---
 
 ## 5. 与整体覆盖方案的定位
 
-路径 B 是**微调工具**（+3dB 级），不是覆盖方案：远端房间的链路预算缺口
-是 10-20dB 级，正解仍是 K2P 有线 AP（+20dB 级）。若决定做路径 B，
-建议放在 K2P 落地**之后**作为锦上添花——先拿到 20dB，再锦上 +3。
+不变：路径 B 是 +3dB 级微调工具，远端覆盖正解仍是「AP 挪近」（K2P）。
+2.4G 提升后若远端体感达阈，K2P 优先级可再议——数据说话。

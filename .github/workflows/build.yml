@@ -150,21 +150,23 @@ jobs:
           ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       # ============================================================================
-      # MTK 无线优化补丁（2026-12-12，路径 B，docs/mt7981-txpower-path-b-20261212.md）：
-      #   RAX3000M 出厂 EEPROM 校准保守（2.4G 17dBm / 5G 20.5dBm，实测解码），
-      #   比同芯片兄弟板低 3dB；探针实证（iw reg set US/BO）固件 SKU 层不读
-      #   法规表，EEPROM 校准是唯一功率约束 → 唯一杠杆 = 驱动内存副本改写。
-      #   补丁对 mt76 做：EEPROM 载入后、MCU 初始化前，把功率字节抬到
-      #   2.4G 0x28(20dBm)/5G 0x2d(22.5dBm)；flash factory 分区不写，模块参数
-      #   txpower_boost=0 可运行期整体关闭（A/B 对照与回滚开关）。
+      # MTK 无线优化补丁（2026-12-12 路径 B v2，docs/mt7981-txpower-path-b-20261212.md）：
+      #   per-rate SKU 表由 mt76 源码链算出：SKU = 2×chan->max_power − path_delta
+      #   (双链 3dB 合成修正)。2.4G 上 = 2×20(regdom)−6 = 34(17dBm/流)，即实测
+      #   txpower_sku 全表 34 的来源；EEPROM per-rate 区不参与此链路（0x465 起
+      #   是 6G V2 区，本机无消费者——首版补丁的 EEPROM 字节改写方案作废）。
+      #   补丁：mt7915_mcu_set_txpower_sku() 在 get_power_bound() 之后按模块参数
+      #   把 path_delta 加回（+3dB/流）：2.4G 默认开（34→40），5G 默认关（阶梯）。
+      #   EEPROM/factory 分区零写入；固件 per-rate 修正保留不抹平；chan->max_power
+      #   与法规层不动（2.4G EIRP 超限为已记录的灰色操作）。
+      #   参数 0444 probe 一次性读取：回滚 = modprobe mt7915e txpower_boost_2g=0。
       # 集成机制：mt76 是 OpenWrt 树内包（package/kernel/mt76），patches/ 子目录
       #   的补丁由构建期 quilt 自动套用（源码来自 dl/ 原始包，本步只投放补丁文件，
       #   不预套用——quilt 会在编译时应用，套用失败 = 编译红，无静默路径）。
       # 前提门禁（漂移即早失败，避免 3.5h 后才红）：
       #   1) PKG_SOURCE_VERSION 必须仍钉 39c960c3…——补丁 context 按该提交逐字
-      #      生成并回放校验（git-blob sha eb92cbf1 本地比对过）；feed 漂移则停；
-      #   2) 对 GitHub 上同提交的原始 eeprom.c 做 git apply --check 干跑（秒级，
-      #      防 context 漂移在编译期才暴露）。
+      #      生成并回放校验（mcu.c git-blob sha c9567aa 本地比对过）；feed 漂移则停；
+      #   2) 对 GitHub 上同提交的原始 mcu.c 做 git apply --check 干跑（秒级）。
       # 补丁本体：patches-openwrt/mt76/999-rax3000m-txpower-boost.patch（纯 LF，
       #   仓库 .gitattributes eol=lf 兜底）。
       # ============================================================================
@@ -182,13 +184,13 @@ jobs:
           test -f "$DST/999-rax3000m-txpower-boost.patch" \
             || { echo '::error::补丁投放失败'; exit 1; }
           echo "OK: 补丁已投放 $DST/999-rax3000m-txpower-boost.patch"
-          # 干跑校验：取同提交原始 eeprom.c 回放（build_dir 解包在编译期，此刻最早验证点）
+          # 干跑校验：取同提交原始 mcu.c 回放（build_dir 解包在编译期，此刻最早验证点）
           rm -rf /tmp/patchtest && mkdir -p /tmp/patchtest/mt7915
-          curl -fsSL "https://raw.githubusercontent.com/openwrt/mt76/${PIN}/mt7915/eeprom.c" \
-            -o /tmp/patchtest/mt7915/eeprom.c
+          curl -fsSL "https://raw.githubusercontent.com/openwrt/mt76/${PIN}/mt7915/mcu.c" \
+            -o /tmp/patchtest/mt7915/mcu.c
           cd /tmp/patchtest
           git apply --check "$GITHUB_WORKSPACE/patches-openwrt/mt76/999-rax3000m-txpower-boost.patch" \
-            || { echo '::error::补丁干跑失败：eeprom.c context 与 39c960c3 不符（上游 force-push 或本地补丁漂移），补丁需重做'; exit 1; }
+            || { echo '::error::补丁干跑失败：mcu.c context 与 39c960c3 不符（上游 force-push 或本地补丁漂移），补丁需重做'; exit 1; }
           echo 'OK: 补丁干跑通过（pristine 39c960c3 回放干净）'
 
       - name: Apply config (repo root .config)
