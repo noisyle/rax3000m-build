@@ -42,7 +42,17 @@ uci set firewall.n1_lan_forward.src='lan'
 uci set firewall.n1_lan_forward.dest='lan'
 uci set firewall.n1_lan_forward.family='any'
 
-# 5) apk 源 -> 清华镜像（只在文件存在时替换，缺失则保留官方源，避免 apk 全废）
+# 5) DNS 上游（不写这段则首启后全域名解析失败）
+#    单口旁路由没有 WAN 接口，dnsmasq 的 resolvfile=/tmp/resolv.conf.d/resolv.conf.auto
+#    由 netifd 从「带 DHCP/DNS 的接口」填充；lan 是 static、且无 WAN → 该文件恒为空，
+#    客户端虽拿到 N1 作 DNS，却一个域名都解析不了（连国内域名也不行）。
+#    先用上游主路由兜底（纯递归转发、无分流）；Layer 1 代理方案定稿后换成
+#    smartdns / 分流链，届时只需改这一处。
+uci set dhcp.@dnsmasq[0].noresolv='1'
+uci -q delete dhcp.@dnsmasq[0].server
+uci add_list dhcp.@dnsmasq[0].server='192.168.188.254'
+
+# 6) apk 源 -> 清华镜像（只在文件存在时替换，缺失则保留官方源，避免 apk 全废）
 APK_SRC=/etc/apk/repositories.d/distfeeds.list
 if [ -f "$APK_SRC" ]; then
     sed -i 's#https://downloads.openwrt.org#https://mirrors.tuna.tsinghua.edu.cn/openwrt#g' "$APK_SRC"
@@ -51,7 +61,7 @@ else
     logger -t 99-n1-custom "警告: 未找到 $APK_SRC，保留默认包源"
 fi
 
-# 6) 时区 + NTP：chrony 接管，停 busybox sysntpd 防双客户端抢时钟。
+# 7) 时区 + NTP：chrony 接管，停 busybox sysntpd 防双客户端抢时钟。
 #    [ -x ] 防卫（子 shell source，裸命令失败会中断后续行）。
 uci set system.@system[0].timezone='CST-8'
 uci set system.@system[0].zonename='Asia/Shanghai'
@@ -60,7 +70,7 @@ if [ -x /etc/init.d/sysntpd ]; then
     logger -t 99-n1-custom "已停用 busybox sysntpd（NTP 交给 chrony）"
 fi
 
-# 7) chrony 境内对时源（沿 RAX main 2026-12-08 实机选源：aliyun 23-26ms / tencent 40ms；
+# 8) chrony 境内对时源（沿 RAX main 2026-12-08 实机选源：aliyun 23-26ms / tencent 40ms；
 #    nsc/tuna/ustc 本网络 UDP 无响应已排除）。iburst 加速冷启动对时。
 uci -q delete chrony.@pool[0]
 uci set chrony.ntp_aliyun=server

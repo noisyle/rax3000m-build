@@ -1,0 +1,35 @@
+# 晶晨宝盒预置（覆盖插件自带默认值）。
+# 用途：本镜像唯一的 eMMC 安装 / 备份 / 恢复入口。用户决策（2026-12-12）：
+#   允许动 bootloader，故 amlogic_write_bootloader='1'。
+#
+# 关键前提（打包器写死，已实证）：packer 会在镜像内生成 /etc/flippy-openwrt-release
+#   （PLATFORM=amlogic / SOC=s905d / BOARD=n1），插件的平台白名单含 amlogic，
+#   缺此文件则拒绝安装。
+#
+# 在线升级：刻意不可用。本仓库无 release 资产，tag 关键字 'n1min' 永不命中
+#   （amlogic_check_firmware.sh 在「No matching tags found」处退出），
+#   避免误把 ophub/flippy 的通用镜像当成自家固件升级上去。
+#   升级新固件的正确姿势：把 kit 里的 .img.gz 拷到 /mnt/mmcblk2p4，用
+#   openwrt-update-amlogic 或宝盒「上传并安装」页手动指定。
+#
+# amlogic_shared_fstype 必须是 btrfs：packit 的 mk_s905d_n1.sh 用
+#   btrfs + compress=zstd 建 rootfs（不是 ext4，勿照抄参考仓库的 ext4）。
+
+config amlogic 'config'
+	option enable '1'
+	option amlogic_firmware_repo 'https://github.com/noisyle/rax3000m-build'
+	option amlogic_firmware_tag 'n1min'
+	option amlogic_firmware_suffix '.img.gz'
+	option amlogic_kernel_path 'https://github.com/ophub/kernel'
+	option amlogic_kernel_tags 'kernel_flippy'
+	option amlogic_kernel_branch '6.12'
+	option amlogic_plugin_branch 'main'
+	option amlogic_firmware_config '1'
+	option amlogic_write_bootloader '1'
+	option amlogic_shared_fstype 'btrfs'
+
+# CPU 调度：旁路由常驻转发，schedutil 兼顾功耗与延迟（沿插件默认，不锁 performance）。
+config settings 'armcpu'
+	option governor0 'schedutil'
+	option minfreq0 '500000'
+	option maxfreq0 '1512000'

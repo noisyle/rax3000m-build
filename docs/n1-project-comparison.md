@@ -135,3 +135,36 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 3. **不推荐 · 自建内核模块**：为 flippy 内核单独编 `tcp_bbr.ko` 补进内核包，违背「不自行维护内核」纪律，破坏三元组可复现性。
 
 触发条件与验证口径见 `n1-build-design.md` 的 Verify 门禁与待办清单。
+
+## 八、专项：eMMC 安装入口与旁路由 DNS（2026-12-12 源码核查）
+
+背景：run #30 产物核对发现两个「镜像本身可用、但落地会卡住」的问题。用户问「其他项目怎么处理」，故逐一核查三份实现（含 flippy 原版）。**结论：eMMC 安装三家一致用晶晨宝盒；DNS 三家都没做，我们补上了。**
+
+### 8.1 eMMC 安装入口
+
+| 实现 | 是否烤 `luci-app-amlogic` | bootloader | 安装路径 |
+|---|---|---|---|
+| flippy 原版（现役，`R24.01.26 by flippy`） | 是，`3.1.217-1`；`/root/install-to-emmc.sh` → `usr/sbin/openwrt-install-amlogic` | `/etc/config/amlogic` 里 `write_bootloader '0'` | 宝盒 / `install-to-emmc.sh` |
+| nantayo/N1-OpenWrt | 是。`diy.sh` 从 `ophub/luci-app-amlogic` clone 进 `feeds/luci/applications/` | **`amlogic_write_bootloader '1'`** | 宝盒 |
+| huangqian8/Cloud-N1 | 是，`luci-app-amlogic` + `luci-i18n-amlogic-zh-cn`；`script.sh` clone 到 `package/lean/` | 默认 `0` | 宝盒 |
+| 本分支（改造前） | **否**（负向门禁排除） | — | **无入口**（只能 U 盘跑，装不进 eMMC） |
+
+关键事实：
+
+- **官方 feed 无此包**，三家都是 `git clone ophub/luci-app-amlogic` 后把内层 `luci-app-amlogic/` 目录塞进 `package/`。我们照此实现，并按 `AMLOGIC_REF` 钉 commit（`git fetch --depth 1 origin <sha>` 实测可用）。
+- 插件运行依赖 `/etc/flippy-openwrt-release`（`PLATFORM`/`SOC`/`BOARD`，白名单含 `amlogic`）。该文件**由 packit 生成**，run #30 镜像内已实证存在，故烤入插件不需要额外补文件。
+- `amlogic_shared_fstype` 必须是 **`btrfs`**：packit 的 `mk_s905d_n1.sh` 用 `btrfs + compress=zstd` 建 rootfs。nantayo 写 `ext4` 与其自身打包实际不符（声明 vs 实现），我们按实现写。
+- 我们这边多了一层矛盾：packit 的 img **自带 U-Boot**（`u-boot-2015-phicomm-n1.bin` + `n1-u-boot.bin.sd.bin`，`write_uboot_to_disk`），所以「允许宝盒安装」与「不动 bootloader」不可能同时成立。用户已裁决：**允许写 bootloader**，runbook 铁律 3 相应改写。
+
+### 8.2 旁路由 DNS 上游
+
+| 实现 | 处理方式 |
+|---|---|
+| nantayo | 预置 `files/etc/config/network`（lan/eth0 + `ipaddr 192.168.2.2/24` + `gateway 192.168.2.1`），**无 DNS 上游** |
+| Cloud-N1 | **无 `files/` overlay**：什么都不预置，全靠装机后在 LuCI 里配 |
+| 本分支（改造前） | 预置了 IP/网关/路由/DHCP，**漏了 DNS 上游** |
+| 本分支（改造后） | `99-n1-custom` 注入 `noresolv=1` + `server=192.168.188.254` |
+
+机理（run #30 rootfs 实证）：dnsmasq 的 `resolvfile=/tmp/resolv.conf.d/resolv.conf.auto` 由 netifd 从「带 DHCP/DNS 的接口」填充。单口旁路由的 lan 是 static、没有 WAN → 该文件恒为空 → 客户端虽拿到 N1 作 DNS，却**连国内域名都解析不了**。这条不会在「网关/DNS 指向 N1」的检查里暴露，必须单独 `nslookup` 验证（runbook 已加 7b 项）。
+
+两个参考项目把这件事留给了用户，所以照抄它们不会发现这个坑；我们因为预置了整套旁路由形态，反而必须自己补齐。

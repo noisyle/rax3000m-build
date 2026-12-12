@@ -5,16 +5,16 @@
 
 | 文件 | 角色 | 用途 |
 |---|---|---|
-| `openwrt_amlogic_s905d_k6.12.121_<date>.img.gz` | 系统镜像（bootfs + rootfs 完整磁盘镜像） | U 盘启动验证 / openwrt-ddbr 安装到 eMMC；首启 LAN 192.168.188.1 |
+| `openwrt_amlogic_s905d_k6.12.121_<date>.img.gz` | 系统镜像（bootfs + rootfs 完整磁盘镜像） | U 盘启动验证 / 晶晨宝盒安装到 eMMC；首启 LAN 192.168.188.1 |
 | `openwrt-armsr-armv8-generic-rootfs.tar.gz` | rootfs 原料（注入内核前；本地产物名不含版本段） | 溯源/复现：打包器输入件，不含 flippy 内核，不可直接刷机 |
 | `build-info.txt` | 构建坐标 | 源码 tag/commit、内核版本、packer commit、action 版本、镜像 sha256 |
 
 ## 使用注意
 
-- **旁路由拓扑**：单 eth0，LAN 192.168.188.1，网关指向上游 192.168.188.254；客户端网关/DNS 需指向 N1。
-- **U 盘先行**：先在 U 盘验证，确认节点/DNS/转发闭环后再写 eMMC。
-- **刷前备份**：eMMC 先 `openwrt-ddbr` 备份；factory 分区（无线校准）勿动。
-- **不动 bootloader**：本 kit 不含、也不替换 u-boot；在线升级器未烤入（artifact-only 纪律）。
+- **旁路由拓扑**：单 eth0，LAN 192.168.188.1，网关指向上游 192.168.188.254；客户端网关/DNS 需指向 N1。首启已注入兜底 DNS 上游 `.254`，如解析失败查 `logread | grep dnsmasq`。
+- **U 盘先行**：先在 U 盘验证，确认 DNS/转发闭环后再写 eMMC。
+- **刷前备份**：eMMC 先 `openwrt-ddbr` 全盘备份，并 dump `boot0`/`boot1` 与 U-Boot 分区；factory 分区（无线校准）勿动。
+- **安装入口**：镜像已烤入晶晨宝盒（`luci-app-amlogic`），`/etc/config/amlogic` 预置 `write_bootloader=1`、`shared_fstype=btrfs`。安装会**覆盖 bootloader**（已授权）；宝盒「检查更新」报「无匹配 tag」是预期（在线升级刻意关闭），装固件靠上传本地 `.img.gz`。
 - **内核版本口径**：镜像跑 6.12.121（flippy），rootfs 原料自带 6.12.112 模块已被打包器剔除。
 
 ## 溯源件
