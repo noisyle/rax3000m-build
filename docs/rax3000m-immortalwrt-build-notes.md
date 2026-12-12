@@ -133,8 +133,8 @@
 
 **「只搬子集，改动量比换 fork 小得多」不成立。** 闭源驱动与内核侧改动深度耦合：
 
-- `target/linux/mediatek/patches-6.12/` 新增约 400 个 `999-*` 补丁（重写 `mtk_eth_soc`、WED、PPE、HNAT、隧道卸载、DSA、PHY 等），另有 89 个官方 mediatek 补丁被修改。
-- `target/linux/generic/backport-6.12/` 199 个补丁被修改、12 个被删除、34 个新增；抽查为 hunk 行号整体偏移，原因是**内核从 6.12.112 升级到 6.12.121**（`target/linux/generic/kernel-6.12`）。
+- `target/linux/mediatek/patches-6.12/` 新增 408 个补丁，其中 406 个是 `999-*`（重写 `mtk_eth_soc`、WED、PPE、HNAT、隧道卸载、DSA、PHY 等）。shiyu 自带的 152 个官方 mediatek 补丁与上游逐个哈希一致，**没有一个被 shiyu 修改**（见 §7.6，修正本条旧说法）。
+- `target/linux/generic/` 下另有 27 个 shiyu 独有的补丁（backport 24 个、hack 3 个），纯新增；官方的 hack/pending/backport 补丁同样与上游逐个一致。内核版本由 6.12.112 升到 6.12.121 是**上游自己的升级**，不是 shiyu 改的（见 §7.6）。
 - 新增 `files-6.12/drivers/net/ethernet/mediatek/mtk_hnat/` 等源码，并修改 `filogic/{target.mk,config-6.12,platform.sh}`、`02_network`、`04_set_netdev_label`。
 - `package/mtk/` 之外另有改动：iwinfo 换成 mtk 版并新增 `iwinfo-ucode`，wifi-scripts、netifd、firewall4、nftables 均有改动。
 
@@ -161,3 +161,20 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 ### 7.5 结论
 
 在 main 基础上引入闭源驱动是可行的，但形态是「**沿用 main 的构建流程与产物纪律，源码树整体换成 shiyu@f2a62c9**」，并逐项处理 §7.3 的行为差异；「只取闭源驱动子集」不可行。
+
+### 7.6 内核 6.12.121 与 400 个 `999-*` 补丁的来源（2026-12-12 21:25 实测）
+
+- **没有 v25.12.7。** 上游 `openwrt/openwrt` 的 `v25.12.*` tag 到 `v25.12.6` 为止。
+- **6.12.121 来自上游 `openwrt-25.12` 分支的未发布提交**：`a77c3888`（2026-12-07，kernel: bump 6.12 to 6.12.121）。shiyu 的 `target/linux/generic/kernel-6.12` 与上游分支 HEAD（`ebdd3223`）逐字相同，版本号与哈希一致。
+- **shiyu 的快照等于「上游 `openwrt-25.12` 分支 HEAD + 自己的补丁」**。官方内核补丁对照上游分支 HEAD 的结果：
+
+| 目录 | shiyu | 上游分支 | 同名同内容 | 仅 shiyu | 说明 |
+|---|---|---|---|---|---|
+| `mediatek/patches-6.12` | 560 | 152 | 152 | 408 | 406 个 `999-*`，另有 `437`、`613` 两个 |
+| `generic/hack-6.12` | 60 | 57 | 57 | 3 | `299`、`312`、`990` |
+| `generic/pending-6.12` | 152 | 152 | 152 | 0 | — |
+| `generic/backport-6.12` | 294 | 270 | 270 | 24 | `743-0x` mt7530、`91x`/`92x`/`93x` testmgr 与 safexcel、`990` sign-file |
+
+- 相对 main 的基线 v25.12.6（`64900e7`，内核 .112）少掉的 12 个官方补丁（backport 11 个、pending 1 个、mediatek 1 个中的对应项）是**上游在 .112 → .121 期间自己删除的**，shiyu 原样跟随。
+- **406 个 `999-*` 与 27 个 generic 补丁不是 OpenWrt 的**，在 upstream 与 immortalwrt 的历史中都不存在，是 shiyu 为 mtk 闭源驱动加入的内核侧改动（EIP197 加速、mt753x/AN8855 DSA、clk critical、wifi utility rbus 等）。
+- 影响：若钉 shiyu `f2a62c9`，等于同时接受上游一段**未随 release 发布的内核**（.121），不是 v25.12.6，也没有对应的 v25.12.7 版本号可引用。
