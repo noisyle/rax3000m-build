@@ -83,7 +83,11 @@
   - `CONFIG_PACKAGE_wifi-dats=y`、`CONFIG_PACKAGE_mtwifi-cfg-ucode=y`
   - `CONFIG_PACKAGE_kmod-mt7915e` 必须**缺席**（闭源与开源栈互斥）
   - 编译产物含 `mt_wifi.ko`、`mtk_warp.ko`、`conninfra.ko`、`/lib/firmware/MT7981_*`
-- kit 收集：产物名按 shiyu 的 `filogic.mk`（RAX3000M NAND 设备）实测收敛；首构建后据实修订，不预猜。
+- kit 收集：**不能沿用 main 的文件名清单**。源码实证差异：
+  - main 的 `cmcc_rax3000m`（`common` 模板）→ `openwrt-mediatek-filogic-cmcc_rax3000m-{squashfs-sysupgrade.itb,initramfs-recovery.itb}` + `nand-ddr4-{preloader.bin,bl31-uboot.fip}`；
+  - shiyu 的 `cmcc_rax3000m-nand` → `IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata`（**`sysupgrade.bin`，不是 `.itb`**），`KERNEL_INITRAMFS = fit lzma … with-initrd`（无 `-recovery.itb` 后缀）；`cmcc_rax3000m_common` 仍有 `-recovery.itb` 后缀；
+  - shiyu 的 ARTIFACT 命名是 `nor-preloader.bin` / `snand-preloader.bin`（`filogic.mk:281-287`），**无 `nand-ddr4-*` 前缀**；
+  - 结论：kit 步必须先跑一次构建、用 `ls bin/targets/mediatek/filogic/` 实录产物清单，再写收集数组；禁止按 main 的文件名硬编码。
 - Release：独立 tag `rax3000m-nand-immortalwrt-latest`（默认），不覆盖 `rax3000m-nand-latest`。
 
 ### 4.3 首版包集合（默认纯基线）
