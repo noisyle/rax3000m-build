@@ -111,4 +111,16 @@ else
     logger -t 99-k2p-custom "警告: /etc/config/upnpd 不存在，跳过 UPnP 预置"
 fi
 
+# 7) MTK 硬件转发开启（2026-12-12 增补：定位「AP 兼备用网关」，路由态性能预置）
+#    与 main 分支 99-rax3000m-custom #7 同构双路径设计（mzwrt 同款默认）：
+#    flow_offloading（软件流卸载）+ flow_offloading_hw（MT7621 PPE 硬件 NAT，
+#    依赖 .config 的 kmod-nft-offload）+ packet_steering（双核 RPS 均衡）。
+#    - AP 桥接态：二层交换不进 netfilter，此开关无对象、无副作用；
+#    - 网关态（备用网关角色）：长流自动卸载进 PPE 硬件路径，软转发天花板
+#      从 ~400-500Mbps 上探接近线速（同机制 RAX/MT7981 实测 989Mbps）。
+uci set firewall.@defaults[0].flow_offloading='1'
+uci set firewall.@defaults[0].flow_offloading_hw='1'
+uci set network.globals.packet_steering='1'
+logger -t 99-k2p-custom "MTK 硬件转发已预置（sw+hw offload + packet steering，备用网关角色用）"
+
 exit 0
