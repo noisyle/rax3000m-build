@@ -1,8 +1,8 @@
 #!/bin/sh
 # 首次启动（firstboot）执行一次后自删。作用：
-#   1) LAN IP 预置为 192.168.3.1（2026-12-05 定编：3.0/24 独立网段——二级路由调试
-#      及未来主路由态均与 K2P 主路由 2.0/24 错开；run #11 曾预置 2.1 与 K2P 同段，
-#      实机验证期间双网段并存的广播歧义干扰调试）
+#   1) LAN IP 预置为 192.168.3.1（2026-12-12 统一定编：本固件初始形态定位
+#      「AP 兼备用网关」，LAN 3.0/24 与现役主网段 K2P 2.0/24 错开；
+#      2026-12-05 曾定编「主路由调试 3.0/24」，本次改为全形态统一口径）
 #   2) 运行期包源切到清华镜像（保留 OpenWrt 自动生成的路径结构，只换域名前缀）
 #   3) 时区预置 Asia/Shanghai；NTP 交给 chrony（停用 busybox sysntpd，避免双客户端抢时钟）
 #   4) 默认开启无线（config_generate 出厂 radio 与 SSID 两层 disabled=1）
@@ -70,7 +70,13 @@ fi
 for _s in $(uci -q show wireless | sed -n "s/^wireless\.\([A-Za-z0-9_]*\)\.disabled=.*/\1/p" | sort -u); do
     uci set wireless.$_s.disabled='0'
 done
-logger -t 99-rax3000m-custom "无线已默认开启（radio+SSID）"
+# 4a) 国家代码 CN（2026-12-12 统一初始形态定编）：不设时驱动按世界域跑，
+#    5G 功率上限与可用信道非国内法规最优集；信道/htmode/加密保持出厂默认
+#    （config_generate 自动选段），由刷入后按需在 LuCI 调整。
+for _r in $(uci -q show wireless | sed -n "s/^wireless\.\(radio[0-9]*\)\.channel=.*/\1/p" | sort -u); do
+    uci set wireless.$_r.country='CN'
+done
+logger -t 99-rax3000m-custom "无线已默认开启（radio+SSID，country=CN）"
 
 # 5) dropbear 取消接口地址绑定（2026-12-02 实机踩坑修正，通用）
 #    config_generate 可能给 dropbear 生成 DirectInterface='lan'，init 脚本随之
