@@ -216,17 +216,14 @@ jobs:
           echo "OK: 镜像 $IMG_NAME 非空 + gzip -t 通过 + sha256 已记"
 
           # BBR 软断言：最终镜像的 /lib/modules 只来自 flippy 内核包（rootfs 自带模块
-          # 已被 packer 清空），故内核包 modules-6.12.121.tar.gz 是 BBR 的唯一来源。
+          # 已被 packer 清空），故只能从镜像本体确认。ext4 的目录项与 modules.dep /
+          # modules.builtin 均以明文保存模块名，流式扫描即可命中（不落盘，~30s）。
+          # 命中即通过：模块 tcp_bbr.ko 或内建登记两者 BBR 均可用。
           # 缺失只告警不阻断（退路见 docs/n1-project-comparison.md §七），避免 CI 误杀。
-          MOD_TGZ="/opt/kernel/modules-${KERNEL_VER}.tar.gz"
-          if [ -r "$MOD_TGZ" ]; then
-            if tar tzf "$MOD_TGZ" 2>/dev/null | grep -qE '(^|/)tcp_bbr\.ko(\.zst)?$'; then
-              echo "OK: flippy 内核包含 tcp_bbr.ko —— 运行期 BBR 可用"
-            else
-              echo "::warning::flippy ${KERNEL_VER} 内核包未含 tcp_bbr.ko —— 运行期 BBR 将失效；按 docs/n1-project-comparison.md §七退路处理（删 sysctl bbr 行降回 cubic，或确认 builtin 后删 kmod）"
-            fi
+          if gzip -dc "${IMG[0]}" 2>/dev/null | grep -a -q -m1 'tcp_bbr\.ko'; then
+            echo "OK: 镜像内含 tcp_bbr.ko —— 运行期 BBR 可用"
           else
-            echo "::warning::未找到内核包 $MOD_TGZ，无法断言 tcp_bbr.ko；请在实机 sysctl 验证 bbr 可用性"
+            echo "::warning::镜像内未检出 tcp_bbr.ko（内核 ${KERNEL_VER}）—— 运行期 BBR 可能失效；按 docs/n1-project-comparison.md §七退路处理（删 sysctl bbr 行降回 cubic，或确认 builtin 后删 kmod）"
           fi
 
       # ---------- ⑤ N1 flash kit 归档 ----------

@@ -119,7 +119,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 | `luci` | 重刷后仍有 Web 恢复路径 |
 | `dnsmasq-full` | nftset 支持，现役 DNS 链底座 |
 | `chrony` | 替代 busybox sysntpd，iburst + 平滑驯服，TLS 证书校验前提 |
-| `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤。⚠️ 打包器会丢弃 rootfs 自带模块，最终 BBR 取决于 flippy 6.12.121 内核包是否含 `tcp_bbr.ko`；三方对比与退路见 `n1-project-comparison.md` §七 |
+| `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤。⚠️ 打包器会丢弃 rootfs 自带模块，最终 BBR 取决于 flippy 6.12.121 内核包——**run #30 已实证该包含 `tcp_bbr.ko`**。三方对比与退路见 `n1-project-comparison.md` §七 |
 
 **Layer 0 明确不烤：** `luci-app-amlogic`、docker/podman/samba/dae/passwall/ssr-plus、geo 数据、代理核心、USB 存储 kmod（确认 USB 启动缺模块再加）、WiFi 相关（旁路由不需要 AP6255）。
 
@@ -155,14 +155,15 @@ build-info.txt / kit-sha256sums.txt / README.md
 - `img.gz` 非空 + `gzip -t`
 - kit 实体文件 sha256 自洽
 - 负向门禁：`luci-app-amlogic` / docker / dae / passwall 不在 Layer 0
-- **BBR 模块**：软断言 packer 内核包 `/opt/kernel/modules-6.12.121.tar.gz` 含 `tcp_bbr.ko(.zst)`（最终镜像 `/lib/modules` 唯一来源）——缺失/缺包只 `::warning::` 不阻断，供退路决策，不静默通过；机理与退路见 `n1-project-comparison.md` §七
+- **BBR 模块**：软断言改为**扫镜像本体**——`gzip -dc *.img.gz | grep -a -q 'tcp_bbr\.ko'`（ext4 目录项与 `modules.dep`/`modules.builtin` 均明文存模块名）。命中即通过（模块或内建两者 BBR 均可用），缺失只 `::warning::` 不阻断。
+  > run #30 教训：原实现断言 `/opt/kernel/modules-6.12.121.tar.gz`，是**三重猜测全错**——remake 的 `kernel_path` 是 `${action_path}/make-openwrt/kernel`（非 `/opt/kernel`）、模块包名带 `-flippy-95+o` 后缀、且 `.tar.gz` 解压后即被 `rm -f` 删除。断言因此空转，报的是「找不到文件」而非「缺 bbr」，属"写了但从未生效"。改扫镜像本体后与 packer 内部布局解耦。
 
 ## 待办清单
 
 - [x] workflow（`workflow_dispatch` only，钉版 packer commit）—— 2026-12-11 落地
 - [x] `.config` + `files/etc/uci-defaults/99-n1-custom` + sysctl —— 2026-12-11 落地
 - [x] 打包器参数源码级核实（action.yml 输入名、`-u/-k/-a/-s`、`$PACKAGED_OUTPUTPATH`、产物名、设备符号）—— 2026-12-11
-- [ ] 首次 Actions 构建验证（验证 workflow 真实跑通、kmod 6.12.121 注入、bbr 模块存在性；若缺 `tcp_bbr.ko` 按 `n1-project-comparison.md` §七退路处理）
+- [x] 首次 Actions 构建验证 —— run #30（2026-12-11，commit `9fa4a63`，59m16s）成功；kit 9 件齐、摘要自洽、manifest 210 包负向全 0、overlay 全进 rootfs、镜像内含 `tcp_bbr.ko` 与 `6.12.121-flippy-95+o` 内核串
 - [ ] 科学上网方案定稿（候选与取舍见 `n1-proxy-options.md`）
 - [ ] 首次 U 盘实测 → eMMC 安装，按 `n1-flash-runbook.md`
-- [ ] 全部跑通后再推送本分支到远端（当前保持本地，用户要求）
+- [x] 推送本分支到远端 —— `n1-s905d-minimal` 已上 origin（2026-12-11）

@@ -5,8 +5,8 @@
 
 | 文件 | 角色 | 用途 |
 |---|---|---|
-| `openwrt_official_amlogic_s905d_k6.12.121_*.img.gz` | 系统镜像（bootfs + rootfs 完整磁盘镜像） | U 盘启动验证 / openwrt-ddbr 安装到 eMMC；首启 LAN 192.168.188.1 |
-| `openwrt-25.12.6-armsr-armv8-rootfs.tar.gz` | 官方 rootfs 原料（注入内核前） | 溯源/复现：打包器输入件，不含 flippy 内核，不可直接刷机 |
+| `openwrt_amlogic_s905d_k6.12.121_<date>.img.gz` | 系统镜像（bootfs + rootfs 完整磁盘镜像） | U 盘启动验证 / openwrt-ddbr 安装到 eMMC；首启 LAN 192.168.188.1 |
+| `openwrt-armsr-armv8-generic-rootfs.tar.gz` | rootfs 原料（注入内核前；本地产物名不含版本段） | 溯源/复现：打包器输入件，不含 flippy 内核，不可直接刷机 |
 | `build-info.txt` | 构建坐标 | 源码 tag/commit、内核版本、packer commit、action 版本、镜像 sha256 |
 
 ## 使用注意

@@ -115,6 +115,19 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 
 **决定：保留本分支方案。** 依据：VLESS/Vision 类 TCP 代理收益明显、成本极低；sysctl 已按失败隔离排序，最坏情况只损失 bbr 一个键；Verify 提供显式告警，不会静默失败。两个参考仓库都没有可继承的更优做法（一个绕开、一个是断链）。
 
+### run #30 实证结论（2026-12-11，commit `9fa4a63`）
+
+前提验证完毕，BBR 链路闭合：
+
+- `ophub/kernel` 的 `kernel_flippy` 发布 `6.12.121.tar.gz`（93.7 MiB），内含 `modules-6.12.121-flippy-95+o.tar.gz`（2971 个 `.ko`），其中**确有 `kernel/net/ipv4/tcp_bbr.ko`**；同目录另含 `tcp_bic/cdg/dctcp/hybla/illinois/...` 全套算法模块（`tcp_cubic` 不在列，属内建）。
+- 构建产物镜像本体流式扫描命中 `tcp_bbr.ko` 与内核串 `6.12.121-flippy-95+o`，说明 packer 确实用该内核包重建了 `/lib/modules`。
+- 因此 §七所述的"待验证前提"已解除：**无需启用退路**。
+
+两个附带发现，均已修正：
+
+1. **原断言空转**：写的是 `/opt/kernel/modules-6.12.121.tar.gz`，实际 remake 的 `kernel_path` 为 `${action_path}/make-openwrt/kernel/<tags>/<ver>/`，模块包名带 `-flippy-95+o` 后缀，且 `.tar.gz` 解压后立即被 `rm -f` 删除。run #30 的 warning 是"找不到文件"而非"缺 bbr"——断言从未真正检查过任何东西。现改为扫镜像本体（`gzip -dc | grep -a 'tcp_bbr\.ko'`），与 packer 内部布局解耦，并在真镜像/伪造负例上双场景验证通过。
+2. **bbr 并非由我们的 99 文件首次启用**：`kmod-tcp-bbr` 包自带 `/etc/sysctl.d/12-tcp-bbr.conf`（内容即 `net.ipv4.tcp_congestion_control=bbr`），字典序排在 99 之前，它才是第一道；99 里的 bbr 行是冗余兜底。此前"放最后防阻塞前序键"的论证只对本文件内部成立，已在文件头更正。
+
 ### 构建失败时的退路（按优先级）
 
 1. **首选 · 降回 cubic**：删掉 `files/etc/sysctl.d/99-n1-tuning.conf` 最后一行的 `tcp_congestion_control=bbr`（`default_qdisc=fq_codel` 保留）。其余 tuning 键在 bbr 之前，不受影响。`kmod-tcp-bbr` 可保留在 `.config`（会被打包器丢弃，无副作用）或从 Layer 0 移除。
