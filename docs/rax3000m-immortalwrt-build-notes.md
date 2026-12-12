@@ -175,6 +175,6 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 | `generic/pending-6.12` | 152 | 152 | 152 | 0 | — |
 | `generic/backport-6.12` | 294 | 270 | 270 | 24 | `743-0x` mt7530、`91x`/`92x`/`93x` testmgr 与 safexcel、`990` sign-file |
 
-- 相对 main 的基线 v25.12.6（`64900e7`，内核 .112）少掉的 12 个官方补丁（backport 11 个、pending 1 个、mediatek 1 个中的对应项）是**上游在 .112 → .121 期间自己删除的**，shiyu 原样跟随。
+- 相对 main 的基线 v25.12.6（`64900e7`，内核 .112）少掉的 13 个官方补丁（backport 11 个、pending 1 个、mediatek 1 个）是**上游在 .112 → .121 期间自己删除的**，shiyu 原样跟随。
 - **406 个 `999-*` 与 27 个 generic 补丁不是 OpenWrt 的**，在 upstream 与 immortalwrt 的历史中都不存在，是 shiyu 为 mtk 闭源驱动加入的内核侧改动（EIP197 加速、mt753x/AN8855 DSA、clk critical、wifi utility rbus 等）。
 - 影响：若钉 shiyu `f2a62c9`，等于同时接受上游一段**未随 release 发布的内核**（.121），不是 v25.12.6，也没有对应的 v25.12.7 版本号可引用。
