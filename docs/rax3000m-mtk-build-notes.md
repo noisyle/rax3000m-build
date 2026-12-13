@@ -376,3 +376,21 @@ overlay 首启生效 ④ **passwall 的 nftables 规则在 shiyu 补丁版 firew
   `docs/wireless-driver-comparison-20261213.md`
 - 主路由切换 checklist：仓库外执行文档
   `../20261213-mainrouter-cutover-checklist.md`（含凭证指针，不入 git）
+
+### 12.4 主路由切换实测（2026-12-13 当晚，r36 直接网关化）
+
+r36 刷机当天即完成二级路由→主路由切换（用户手动 LuCI 操作 + 助手补配），
+全部验收明细见 checklist Phase D。工程面三条结论：
+
+1. **§9.3 挂账项（fw4 flow_offloading_hw + mtkhnat 叠加）实测关闭**：
+   两机制共存下 4 流 94Mbps（联通 100M 跑满）CPU ~1.5% busy，无路径混淆
+   症状；passwall PSW 链同时挂在同规则集上亦无冲突。带宽上限由资费决定，
+   提速后可复测。
+2. **passwall 在 shiyu 版 firewall4 上工作正常**（§7.3 兼容性注记关闭）：
+   PSW_DNS/NAT/DIVERT/MANGLE/OUTPUT 全链挂接、三态分流与 LAN 透明代理
+   双路径验证通过。运行期核心供给路径实证：xray 26.11.9 经 gh-proxy 镜像
+   PC 侧下载 scp 安装（GitHub 直连超时确认），geo 用 Loyalsoldier 同路。
+3. 切换形态：K2P 冷备（断电、配置零修改＝回滚态），编址沿用
+   192.168.2.0/24、RAX 网关 192.168.2.1、设备 IP/转发目标零修改（用户 D0）。
+   IPv6 出网被 passwall filter_proxy_ipv6 防泄漏拦截（by design，阶段 4
+   再议）；温度 73.8°C 观察项。
