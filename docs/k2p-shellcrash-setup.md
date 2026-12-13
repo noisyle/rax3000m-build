@@ -70,7 +70,7 @@ lz4 解压比 lzo 快约 2 倍——即使将来工作集再次进 zram（例如
 
 ```sh
 # 1) 安装 ShellCrash（官方安装器；装完自动进入菜单，退出即可）
-sh -c "$(curl -kfsSl https://raw.githubusercontent.com/juewtr/ShellCrash/master/install.sh)"
+sh -c "$(curl -kfsSl https://raw.githubusercontent.com/juewuy/ShellCrash/master/install.sh)"
 #    安装目录选 /etc/ShellCrash（overlay，7.3MB 中仅占 ~0.7MB）
 
 # 2) 一键补丁（固件内置脚本；幂等可重复跑）
