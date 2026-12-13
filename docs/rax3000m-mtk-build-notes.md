@@ -394,3 +394,19 @@ r36 刷机当天即完成二级路由→主路由切换（用户手动 LuCI 操�
    192.168.2.0/24、RAX 网关 192.168.2.1、设备 IP/转发目标零修改（用户 D0）。
    IPv6 出网被 passwall filter_proxy_ipv6 防泄漏拦截（by design，阶段 4
    再议）；温度 73.8°C 观察项。
+
+### 12.5 分支拓扑变更：mtk 分支并入 main（2026-12-13，r36 试运行期）
+
+- 合并 commit `6ee575f`（零冲突，ort 策略；切出点 `756107d` 后两侧文件
+  零重叠实证）。合并前 main 末班车 tag `rax3000m-oss-final`（`b35e747`，
+  开源栈最后可构建点）。
+- 拍板：boost 补丁 `patches-openwrt/mt76/999-rax3000m-txpower-boost.patch`
+  **保留不删**——闭源栈下 mt76 不编译（.config 显式 `# CONFIG_PACKAGE_mt76
+  is not set`），属惰性文件；workflow 亦零引用。
+- 合并后 main 与 mtk tip 的树差异仅 `docs/mt7981-txpower-path-b-20261212.md`
+  （main 侧 5 个 docs 提交流入），全部构建输入（.config/workflow/files/
+  patches）与 mtk 分支一致——此后从 main 构建的输入与 mtk 分支完全相同，
+  无需重建对照。
+- mtk 分支保留至试运行观察期结束（D-j 收尾时再删）。此后现役线 =
+  main（RAX）+ `k2p-a2-minimal`（K2P）；构建身份核对以 merge 后的 main
+  提交为准。
