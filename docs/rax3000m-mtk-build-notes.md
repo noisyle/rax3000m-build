@@ -305,7 +305,35 @@ run#35（88c77b6）刷入实机后的 overlay 落地核对与修复。无线/射
   两者同时激活（fw4 hw=1 且 mtkhnat 模块装载；turboacc 预置
   `fastpath='mediatek_hnat'` + `fullcone=1`）。需网关态（NAT）吞吐压测
   分流验证——当前二级路由形态测不了转发路径，待 RAX 回网关位后做。
-- **LuCI mtwifi-cfg 页面**：包在、未人工打开验证。
+- **LuCI mtwifi-cfg 页面**：nginx 下已验证 ✓（2026-12-13）；uhttpd 切换后
+  待复核（同一页面代码，预期无差）。
 - **无线默认值开放无加密**：SSID OpenWrt-2.4G/5G、encryption=none，已见
   陌生客户端搭载。分支 overlay 有意不烤无线（密码不入仓库纪律）；每次
   刷机后需手动设 SSID/加密/信道（ch1 / ch161 已在设备 pin，重刷回退）。
+
+## 十一、阶段 2 启动：PassWall 烤入（2026-12-13）
+
+用户拍板直接进入阶段 2，EIP197 硬件加密链暂缓（用户态 TLS 核心不走
+/dev/crypto 零收益；将来 IPSec 需求再补，main 已验证同硅片可行）。体积
+测算：nginx 退场 -1MB、passwall 全家 +1.5MB，预计 ~21.5-22MB，28MB 纪律
+闸内余量充足。
+
+实现照抄 main 的踩坑定案（run#12→#23 演进史，详见
+docs/rax3000m-proxy-integration.md）：
+
+| 项 | 内容 |
+|---|---|
+| 烤入 | luci-app-passwall + i18n + Nftables_TP 显式 + unzip（App Update 解包锚） |
+| 永不烤 | geo 数据（静态快照静默过时，软件页官方源直装）、xray/sing-box 核心（kmod-inet-diag 死路依赖，App Update 页在线拉取） |
+| INCLUDE_ 钉 off | 16 项全显式 not set（aarch64 default y 陷阱），Verify 循环断言守门 |
+| feeds | passwall_packages@1ad2270 / passwall_luci@7b42a315(26.12.1-1)，scoped install 只装 6 个引用包（防同名覆盖官方版） |
+| 门禁 | Verify 新增 4 组：INCLUDE_ 16 项循环、Iptables_TP 反向、ipt2socks 兜底（run#22 静默忽略实证）、geo/核心负向 |
+| 预置 | zz-rax3000m-passwall overlay + rc.local passwall 段（9.3 保留项）随包到位自动激活 |
+
+与 main 的刻意差异（不搬）：OPENSSL_ENGINE 关闭门禁——mtk 刻意走
+openssl+devcrypto（闭源基线 TLS 栈选择），libopenssl 在选，该门禁无对象。
+
+**首刷观察项（下次构建）**：① passwall 全家包在 manifest（luci-app-passwall/
+ipt2socks/chinadns-ng/dns2socks/tcping/unzip）② INCLUDE_ 无一漏网 ③ 预置
+overlay 首启生效 ④ **passwall 的 nftables 规则在 shiyu 补丁版 firewall4 上
+的实际行为**（§7.3 兼容性注记首次实测）⑤ 体积闸读数核对测算。

@@ -13,6 +13,10 @@ name: Build RAX3000M NAND (MTK closed stack)
 #   - 闭源与开源 mt76 互斥，必须显式排除 kmod-mt7915e；
 #   - 首版纯基线，不烤 PassWall（阶段 2 再评估）；
 #   - 运行期禁止 apk add kmod-*：官方源 kmod 按 .112 编译，本树为 .121。
+# 2026-12-13 阶段 2 启动（用户拍板）：PassWall 烤入（app+i18n+Nftables_TP+
+#   unzip），供给口径照抄 main 踩坑定案（geo/核心走页面渠道、INCLUDE_ 全钉
+#   off、passwall 双 feed 钉版 scoped 供料）。EIP197 硬件加密链暂缓（用户态
+#   TLS 核心不走 /dev/crypto，零收益；将来 IPSec 需求再补，main 已验证同硅片可行）。
 
 run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
 
@@ -104,13 +108,30 @@ jobs:
           echo 'OK: 源码与闭源驱动下载锚点一致（§7.7 审核快照）'
 
       # 源码树 feeds.conf.default 与官方 feed 指向同一批 commit（仅换 GitHub 镜像），
-      # 全量 install -a；不引入 passwall 第三方 feed（首版纯基线）。
-      - name: Setup feeds
+      # 官方全量 install -a。阶段 2（2026-12-13 用户启动）：passwall 两 feed 只按需
+      # 装 .config 引用包（照抄 main 的 scoped 模式）——不 install -a 第三方 feed：
+      # 省掉上百个无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata 等
+      # geo 包若被 feed 同名覆盖会改变版本来源；passwall_packages 也有 xray-core
+      # 同名包，官方在前不覆盖，见 docs/rax3000m-package-selection.md §七）。
+      # 供料范围（钉版 commit 与 main 完全一致，26.12.1-1 = 2026-12-09 实机同版）：
+      #   passwall_packages@1ad2270 → chinadns-ng / dns2socks / tcping / ipt2socks
+      #     （官方 feed 无，luci-app-passwall LUCI_DEPENDS + Nftables_TP select 硬需）
+      #   passwall_luci@7b42a315 → luci-app-passwall / luci-i18n-passwall-zh-cn
+      # geo 数据不烤（重刷后 LuCI 软件页官方源直装，main 已实测页面可装性）；核心
+      # 走 PassWall「App Update」页在线拉取（xray 全页面实证，main run#23）。
+      # commit 钉版原因：^sha 语法铁律（`;` 后接的是分支名），见 docs/build-troubleshooting.md
+      - name: Setup feeds (official + passwall_packages + passwall_luci scoped)
         working-directory: openwrt
         run: |
           set -euo pipefail
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
+          echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
+          ./scripts/feeds update passwall_packages passwall_luci
+          # unzip 为官方 feed 包（非 passwall feed），随官方 install -a 建链；
+          # 烤入动机与隐性依赖审计见 .config unzip 段（App Update 解 xray zip 唯一依赖）
+          ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Apply config (repo root .config)
         run: cp .config openwrt/.config
@@ -185,6 +206,37 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y' .config \
             && { echo '::error::开源 mt7915e 被带入，与闭源 mt_wifi 互斥'; exit 1; } || true
           echo 'OK: 开源 mt76 缺席（互斥门禁）'
+          # ---- 阶段 2 PassWall 门禁（照抄 main，机制与踩坑同源）----
+          need '^CONFIG_PACKAGE_luci-app-passwall=y' 'luci-app-passwall（烤入反转定案：apk 对第三方签名拒装，app 是重刷恢复路径唯一无法页面化步骤）'
+          need '^CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y' 'passwall 中文包'
+          need '^CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y' '透明代理组件 = Nftables_TP（fw4 路径）'
+          need '^CONFIG_PACKAGE_unzip=y' 'unzip（App Update 解 xray zip 唯一工具，api.lua 硬探测无 fallback）'
+          need '^CONFIG_PACKAGE_kmod-usb-storage=y' 'kmod-usb-storage（USB 存储驱动运行时装不可得——官方 feed 无 kmod 供体 + ABI 失配）'
+          # INCLUDE_ 组件全钉 off：aarch64 上 SingBox/Xray 等 default y 会 select
+          # 官方核心包（拖 kmod-inet-diag——5.12 内核不编 = 死路）+ 数 MB 体积。
+          for sym in Geoview SmartDNS Haproxy Hysteria NaiveProxy \
+                     Shadowsocks_Rust_Client Shadowsocks_Rust_Server \
+                     ShadowsocksR_Libev_Client ShadowsocksR_Libev_Server \
+                     Shadow_TLS Simple_Obfs SingBox V2ray_Geodata V2ray_Plugin \
+                     Xray Xray_Plugin; do
+            grep -q "^# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${sym} is not set$" .config \
+              || { echo "::error::INCLUDE_${sym} 未钉 off：aarch64 default y 会 select 对应核心/组件，检查 .config INCLUDE_ 段"; exit 1; }
+          done
+          echo 'OK: INCLUDE_ 组件全 off（16 项，防 default y 漂移）'
+          # Iptables_TP 被回填 =y 即异常（fw4 系统应走 Nftables_TP，会拖 iptables 全家桶）
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=y' .config \
+            && { echo '::error::Iptables_Transparent_Proxy 被回填 =y：fw4 系统应走 Nftables_TP'; exit 1; } || true
+          # ipt2socks 必须在最终 .config（Nftables_TP select 项）：feeds install 漏建
+          # symlink 时 select 静默忽略（run#22 实证机制），此门禁兜底
+          grep -q '^CONFIG_PACKAGE_ipt2socks=y' .config \
+            || { echo '::error::ipt2socks 丢失：Nftables_TP 组件 select 项未生效——feeds install 漏建 symlink 或组件未选'; exit 1; }
+          echo 'OK: ipt2socks（Nftables_TP select 项在位）'
+          # 负向门禁：geo 数据与核心永远不烤（页面可装 / 死路依赖）
+          grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
+            && { echo '::error::geo 数据被烤入：静态快照会静默过时（geo 自动更新默认关）且白占 ~5.2MB；重刷后软件页官方源直装'; exit 1; } || true
+          grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
+            && { echo '::error::sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag（5.12 内核不编 = 死路）；核心走 PassWall App Update 页'; exit 1; } || true
+          echo 'OK: geo/核心未烤入（软件页 / App Update 页渠道）'
 
       - name: Download sources
         working-directory: openwrt
