@@ -337,3 +337,42 @@ openssl+devcrypto（闭源基线 TLS 栈选择），libopenssl 在选，该门�
 ipt2socks/chinadns-ng/dns2socks/tcping/unzip）② INCLUDE_ 无一漏网 ③ 预置
 overlay 首启生效 ④ **passwall 的 nftables 规则在 shiyu 补丁版 firewall4 上
 的实际行为**（§7.3 兼容性注记首次实测）⑤ 体积闸读数核对测算。
+
+## 十二、#36 构建核对 + r36 实机首启核对（2026-12-13，全绿）
+
+### 12.1 run#36 构建核对（rax3000m-nand-mtk @ f52bd33，success）
+
+产物基线归档 `download/run36-kit/`（双镜像 sha256 MATCH，总包 296）。
+
+| # | 检查项 | 结果 |
+|---|---|---|
+| 1 | passwall 6 件套 + unzip | ✓ 26.12.1-r1（与 main 实机同版）+ i18n + ipt2socks/chinadns-ng/dns2socks/tcping + unzip |
+| 2 | INCLUDE_ 16 钉 off | ✓ 构建期 16/16 断言过；终态 9/16——7 符号因组件包不存在被 Kconfig 剔除＝等效钉死，零回填 |
+| 3 | geo / xray-core / sing-box | ✓ 零出现（App Update / 软件页渠道就位） |
+| 4 | nginx 全家退场 | ✓ 零出现；uhttpd + uhttpd-mod-ubus 在位 |
+| 5 | 阶段 1 工具面 | ✓ ddns 全家 / curl 8.22 / ip-full / luci-app-upnp + 自动依赖 |
+| 6 | USB 存储驱动 | ✓ usb-storage/uas/exfat/nls 全家 |
+| 7 | BBR | ✓ kmod-tcp-bbr |
+| 8 | cryptodev 命中 | ✓ 非泄漏——r35 基线原样同版本（闭源基线 openssl-devcrypto 栈） |
+| 9 | feeds 钉版 | ✓ passwall_packages@1ad2270 / passwall_luci@7b42a315 |
+| 10 | 体积闸 | ✓✓ sysupgrade 21.0MB / recovery 18.0MB（nginx 退场几乎抵消 passwall 增量：r35 20.8→r36 21.0） |
+| 11 | 主路由要件补核（12-13 追加） | ✓ ppp 全家（kmod-ppp/pppoe/pppox + ppp + ppp-mod-pppoe + luci-proto-ppp）、odhcp6c + odhcpd-ipv6only、dnsmasq-full 2.93、firewall4 shiyu 版、miniupnpd-nftables、ddns 全家、ip-full——r36 具备直接网关化条件 |
+
+### 12.2 r36 实机首启核对（192.168.3.1，全部通过）
+
+| 项 | 结果 |
+|---|---|
+| overlay #9（BBR） | ✓ tcp_congestion_control = bbr（turboacc 盖写已防） |
+| overlay #10（uhttpd 切换） | ✓ uhttpd 进程在跑、:80/:443 监听；/etc/nginx 目录已清；页面 200，LuCI 403＝登录要求（正常） |
+| 时区/LAN | ✓ CST-8 / 192.168.3.1 |
+| fw4 | ✓ ucode 版（shiyu 补丁 2025.03.17~b6e51575-r2），fw4 检测链可用（`command -v fw4` → /sbin/fw4）；passwall 环境三前提全绿（has_fw4=1 / dnsmasq nftset / kmod-nft-tproxy·nat·socket 已装载） |
+| passwall | ✓ 6 件套 + unzip + Lua 运行时全在；**enabled=0 未配节点**（按计划：节点配置留到网关化时） |
+| 无线 | mtwifi-cfg 正常（近场 iperf 5G 423Mbps）；**信道残留同频化实验态 ch1/ch157**——主路由切换时定稿 ch13/ch60（或 36-48） |
+| 安全 | ⚠ 开放网络又见陌生客户端（82:8D:6A:67:AB:57 @ -79dBm 挂 RAX 2.4G）——网关化时随 WiFi 定稿（psk2 同名漫游）一并解决 |
+
+### 12.3 关联落档
+
+- 无线四驱动实测对比（含当日信道实验与近/远端 iperf 全量数据）：
+  `docs/wireless-driver-comparison-20261213.md`
+- 主路由切换 checklist：仓库外执行文档
+  `../20261213-mainrouter-cutover-checklist.md`（含凭证指针，不入 git）
