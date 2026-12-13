@@ -271,3 +271,41 @@ shiyu 只验证过全集，没有任何「最小子集」经过验证。因此�
 ### 9.4 初筛后状态
 
 四个文件改动（`.config` +15、workflow +6/-1、overlay +8/-2），未触发构建。下次构建重点观察项不变（§八末段），另加：defconfig 后 Verify 的 4 条新断言、`kmod-nft-fullcone` 是否如 DEPENDS 预期出现在 manifest。
+
+## 十、r35 首启实测收尾（2026-12-13，commit 86fce2e）
+
+run#35（88c77b6）刷入实机后的 overlay 落地核对与修复。无线/射频侧实测
+数据见 path-b 文档（main 分支 docs/mt7981-txpower-path-b-20261212.md
+§4.3），本节只记分支工程面。
+
+### 10.1 overlay 首启落地核对（全部通过）
+
+| 项 | 结果 |
+|---|---|
+| #3 sysntpd 停用 + chrony 接管 | ✓ chronyd 在跑，上游 = 阿里×3 + 腾讯 |
+| #6 miniupnpd 预置关（含 `[ -x ]` 防卫路径） | ✓ disabled |
+| #7 flow_offloading_hw | ✓ =1 |
+| 调优文件 | ✓ /etc/sysctl.d/99-rax3000m-tuning.conf 在位，bbr 模块已装载可用 |
+| #8 chrony 境内上游 | ✓（system.ntp.server 的 openwrt 池属已停用 sysntpd 的孤儿配置，勿混淆） |
+
+### 10.2 发现并已修复
+
+1. **turboacc 把 BBR 盖回 cubic**：闭源基线的 `luci-app-turboacc-mtk`
+   预置 `turboacc.config.tcpcca='cubic'`，其 init 时序晚于 sysctl.d，
+   出厂即 cubic（bbr 模块可用但不被选）。实机已改
+   `turboacc.config.tcpcca='bbr'` 修复（走 turboacc 自己的配置键，与其
+   init 同源持久）；overlay 增 #9 固化（带 `[ -f ]` 防卫）。与 main 的
+   BBR 定编对齐。
+2. **luci-app-upnp 缺页**：miniupnpd 守护已烤而 LuCI 页面缺（§九初筛
+   只补了 daemon）。`.config` 补 `luci-app-upnp` + 中文，Verify 补断言。
+
+### 10.3 新增待实机验证项
+
+- **fw4 flow_offloading_hw + mtkhnat 叠加**（9.3 首条，仍未验证）：已确认
+  两者同时激活（fw4 hw=1 且 mtkhnat 模块装载；turboacc 预置
+  `fastpath='mediatek_hnat'` + `fullcone=1`）。需网关态（NAT）吞吐压测
+  分流验证——当前二级路由形态测不了转发路径，待 RAX 回网关位后做。
+- **LuCI mtwifi-cfg 页面**：包在、未人工打开验证。
+- **无线默认值开放无加密**：SSID OpenWrt-2.4G/5G、encryption=none，已见
+  陌生客户端搭载。分支 overlay 有意不烤无线（密码不入仓库纪律）；每次
+  刷机后需手动设 SSID/加密/信道（ch1 / ch161 已在设备 pin，重刷回退）。
