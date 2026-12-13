@@ -1,0 +1,11 @@
+#!/bin/sh
+# ShellCrash boot-race fix v2 20261204: start on wan ifup only AFTER boot rc done.
+# No stamp = boot window, S99 start_service handles it (skip avoids double-start race).
+# 固件内置版（2026-12-13）：无 ShellCrash 时静默退出（无 stamp / 无进程），零副作用。
+[ "$ACTION" = "ifup" ] || exit 0
+[ "$INTERFACE" = "wan" ] || exit 0
+sleep 3
+pidof CrashCore >/dev/null 2>&1 && exit 0
+[ -f /var/lock/sc.s99stamp ] || exit 0
+logger -t shellcrash-hotplug "wan ifup after boot, starting shellcrash"
+( /etc/init.d/shellcrash start >/dev/null 2>&1 & )

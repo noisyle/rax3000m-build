@@ -1,0 +1,90 @@
+#!/bin/sh
+# k2p-sc-patch —— ShellCrash 安装后一键补丁（固件内置，k2p-a2-minimal 2026-12-13）
+#
+# 背景：K2P 科学上网定案「固件 + 运行时命令行安装 ShellCrash」（固件不烤代理，
+#   决策记录见 docs/k2p-shellcrash-setup.md）。ShellCrash 安装器每次都会重写
+#   /etc/init.d/shellcrash，故运行时补丁须在每次（重）安装后重新执行——本脚本
+#   把它们固化为一键操作，幂等（可重复运行，已打过则跳过）：
+#
+#   P1 boot-race fix v2：start_service 开机等待 WAN 就绪（最长 180s，防
+#     WAN 未就绪时启动失败）+ 防多实例；配套 /etc/hotplug.d/iface/
+#     99-shellcrash-wan（wan ifup 后兜底拉起，新固件已内置，缺失时本脚本补写）。
+#     2026-12-04 实测：无此补丁时开机自启偶发失败（WAN 未就绪竞态）。
+#   P2 Go 内存上限：procd env 注入 GOMEMLIMIT=48MiB GOGC=50。
+#     2026-12-13 实测：mihomo 的 VmSwap 从 4-9MB 反复摆动降为 0——堆完全驻留
+#     RAM，突发代理不再触发 zram 换页解压 CPU 税；系统可用内存 1.8→7.8MB。
+#
+# 用法（ShellCrash 安装完成后执行）：
+#   k2p-sc-patch && /etc/init.d/shellcrash restart
+# 验证：
+#   tr '\0' '\n' </proc/$(pidof CrashCore)/environ | grep GO   # 应见两行 GO 变量
+#   grep -E 'VmRSS|VmSwap' /proc/$(pidof CrashCore)/status     # VmSwap 应为 0
+# 回退：/etc/init.d/shellcrash.bak-* 为补丁前自动备份，cp 覆盖还原后 restart。
+
+INIT=/etc/init.d/shellcrash
+HP=/etc/hotplug.d/iface/99-shellcrash-wan
+
+[ -f "$INIT" ] || { echo "ERROR: ShellCrash 未安装（$INIT 不存在），先安装 ShellCrash"; exit 1; }
+
+# ---- P1 boot-race fix v2 ----
+if grep -q 'boot-race fix' "$INIT"; then
+    echo "P1 boot-race fix: 已存在，跳过"
+else
+    cp "$INIT" "$INIT.bak-bootrace"
+    awk '
+        /^start_service\(\) \{/ && !racedone {
+            print
+            print "\t# BEGIN boot-race fix v2 20261204: wait for WAN + idempotency"
+            print "\tpidof CrashCore >/dev/null 2>&1 && return 0"
+            print "\tmkdir -p /var/lock 2>/dev/null"
+            print "\t_i=0"
+            print "\twhile [ $_i -lt 60 ]; do"
+            print "\t\tping -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 && break"
+            print "\t\t_i=$((_i+1))"
+            print "\t\tsleep 3"
+            print "\tdone"
+            print "\tif [ $_i -ge 60 ]; then"
+            print "\t\tlogger -t shellcrash \"WAN not ready after 180s, skip autostart; hotplug will retry on wan ifup\""
+            print "\t\tdate +%s > /var/lock/sc.s99stamp 2>/dev/null"
+            print "\t\treturn 1"
+            print "\tfi"
+            print "\t# END boot-race fix v2"
+            racedone=1
+            next
+        }
+        { print }
+    ' "$INIT" > "$INIT.new" && mv "$INIT.new" "$INIT"
+    echo "P1 boot-race fix: 已注入（备份 $INIT.bak-bootrace）"
+fi
+
+# ---- P2 GOMEMLIMIT / GOGC ----
+if grep -q 'GOMEMLIMIT' "$INIT"; then
+    echo "P2 GOMEMLIMIT env: 已存在，跳过"
+else
+    cp "$INIT" "$INIT.bak-env"
+    sed -i 's/\(.*procd_set_param respawn\)/\1\n\t\t\tprocd_set_param env GOMEMLIMIT=48MiB GOGC=50/' "$INIT"
+    echo "P2 GOMEMLIMIT env: 已注入（备份 $INIT.bak-env）"
+fi
+
+# ---- hotplug 兜底（新固件已内置；为旧固件/被删场景保留补写路径）----
+if [ -f "$HP" ]; then
+    echo "hotplug 兜底: 已存在，跳过"
+else
+    cat > "$HP" <<'HOTPLUG_EOF'
+#!/bin/sh
+# ShellCrash boot-race fix v2 20261204: start on wan ifup only AFTER boot rc done.
+# No stamp = boot window, S99 start_service handles it (skip avoids double-start race).
+[ "$ACTION" = "ifup" ] || exit 0
+[ "$INTERFACE" = "wan" ] || exit 0
+sleep 3
+pidof CrashCore >/dev/null 2>&1 && exit 0
+[ -f /var/lock/sc.s99stamp ] || exit 0
+logger -t shellcrash-hotplug "wan ifup after boot, starting shellcrash"
+( /etc/init.d/shellcrash start >/dev/null 2>&1 & )
+HOTPLUG_EOF
+    chmod +x "$HP"
+    echo "hotplug 兜底: 已写入 $HP"
+fi
+
+echo "完成。若 ShellCrash 正在运行，执行: /etc/init.d/shellcrash restart 使 env 生效"
+exit 0

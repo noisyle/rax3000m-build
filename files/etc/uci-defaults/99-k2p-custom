@@ -9,6 +9,8 @@
 #   5) NTP 上游切国内（阿里 x3 + 腾讯，2026-12-02 实测 RTT 23–40ms）
 #   6) miniupnpd（UPnP）默认启用（2026-12-05 拍板；.config 已含 luci-app-upnp）
 #   7) MTK 硬件转发预置（2026-12-12：定位「AP 兼备用网关」，路由态性能待命）
+#   8) zram 压缩算法 lz4（2026-12-13：ShellCrash/mihomo 内存调优配套，
+#      依赖 .config kmod-lib-lz4）
 #
 # 机制说明（OpenWrt 25.12 源码级确认）：
 #   - 本文件经源码根 files/ 目录烤进 rootfs 的 /etc/uci-defaults/
@@ -113,5 +115,17 @@ uci set firewall.@defaults[0].flow_offloading='1'
 uci set firewall.@defaults[0].flow_offloading_hw='1'
 uci set network.globals.packet_steering='1'
 logger -t 99-k2p-custom "MTK 硬件转发已预置（sw+hw offload + packet steering，备用网关角色用）"
+
+# 8) zram 压缩算法 lz4（2026-12-13 增补：ShellCrash/mihomo 内存调优配套）
+#    - zram-swap init 启动时读取 system.@system[0].zram_comp_algo 写入
+#      /sys/block/zram0/comp_algorithm；未设置时脚本默认写 "lzo"（比 lzo-rle/lz4
+#      都慢）。本行显式钉 lz4。
+#    - 依赖 .config 的 kmod-lib-lz4（crypto/lz4.ko）。init 脚本写入前校验
+#      comp_algorithm 列表，模块缺失时记 log 回退 lzo——本行不会破坏启动。
+#    - 场景：K2P 仅 128MB RAM，代理内核（mihomo）工作集部分驻留 zram，突发
+#      代理流量触发换页解压；lz4 解压比 lzo 快约 2 倍，直接省 CPU（实测画像
+#      见 docs/k2p-shellcrash-setup.md）。
+uci set system.@system[0].zram_comp_algo='lz4'
+logger -t 99-k2p-custom "zram 压缩算法已预置 lz4（需 kmod-lib-lz4，缺失时 init 回退 lzo）"
 
 exit 0

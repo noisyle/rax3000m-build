@@ -111,6 +111,9 @@ jobs:
           grep -q '^CONFIG_PACKAGE_kmod-tun=y' .config \
             || { echo '::error::kmod-tun 丢失：TUN/TAP 设备不可用（mihomo TUN 模式备选）'; exit 1; }
           echo 'OK: kmod-tun=y（TUN/TAP 设备）'
+          grep -q '^CONFIG_PACKAGE_kmod-lib-lz4=y' .config \
+            || { echo '::error::kmod-lib-lz4 丢失：zram lz4 算法不可用（99-k2p-custom #8 将静默回退 lzo，代理换页 CPU 税优化失效）'; exit 1; }
+          echo 'OK: kmod-lib-lz4=y（zram lz4，见 99-k2p-custom #8）'
           if grep -q '^CONFIG_PACKAGE_kmod-crypto-hw-eip93=y' .config; then
             echo '::error::kmod-crypto-hw-eip93 仍在：精简 A 组（target DEFAULT 注入项）未生效'
             exit 1
