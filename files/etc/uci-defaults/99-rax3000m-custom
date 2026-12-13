@@ -134,4 +134,15 @@ uci set chrony.ntp_tencent=server
 uci set chrony.ntp_tencent.hostname='time1.cloud.tencent.com'
 uci set chrony.ntp_tencent.iburst='1'
 
+# 9) turboacc 拥塞控制对齐 BBR（2026-12-13 r35 实机发现：闭源基线的
+#    luci-app-turboacc-mtk 预置 tcpcca='cubic'，init 时序晚于 sysctl.d，
+#    会把 99-rax3000m-tuning.conf 的 bbr 盖回 cubic——实测 r35 出厂即
+#    cubic。走 turboacc 自己的配置键设回 bbr，与其 init 同源持久。
+#    与 main 的 BBR 定编一致；弱信号远端链路下 BBR 对延迟收益更直接。
+#    防卫：turboacc 仅 mtk 分支存在，包不在时静默跳过。
+if [ -f /etc/config/turboacc ]; then
+    uci -q set turboacc.config.tcpcca='bbr'
+    logger -t 99-rax3000m-custom "turboacc tcpcca 已对齐 bbr"
+fi
+
 exit 0

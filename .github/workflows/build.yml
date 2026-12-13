@@ -168,6 +168,7 @@ jobs:
           need '^CONFIG_PACKAGE_kmod-nft-fullcone=y' 'kmod-nft-fullcone（luci-app-turboacc-mtk 硬依赖，闭源树包）'
           need '^CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' 'luci-app-mtwifi-cfg（闭源无线 LuCI 管理页）'
           need '^CONFIG_PACKAGE_chrony=y' 'chrony（overlay #3/#8 NTP 方案配套）'
+          need '^CONFIG_PACKAGE_luci-app-upnp=y' 'luci-app-upnp（miniupnpd 守护的 LuCI 页面，对齐 main 定编）'
           need '^CONFIG_PACKAGE_kmod-mt_wifi=y' '闭源 mt_wifi 内核模块'
           need '^CONFIG_PACKAGE_kmod-conninfra=y' 'conninfra 内核模块'
           need '^CONFIG_PACKAGE_kmod-warp=y' 'warp 内核模块'
