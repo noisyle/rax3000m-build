@@ -145,4 +145,21 @@ if [ -f /etc/config/turboacc ]; then
     logger -t 99-rax3000m-custom "turboacc tcpcca 已对齐 bbr"
 fi
 
+# 10) Web 前端切回 uhttpd（2026-12-13 用户拍板）：「管理权 → HTTP(S) 访问」页
+#     属于 uhttpd，而闭源基线实际由 nginx 伺服——页面管理对象与实际服务不一致。
+#     uhttpd 全链已验证（uhttpd-mod-ubus RPC / /www / ucode dispatcher），行为
+#     对齐 main（80 直进无跳转、无自签证书警告）。两处残渣清理：
+#     a) 基线遗留 uhttpd.main.lua_prefix 指向不存在的 lua SGI（ucode-LuCI 分支
+#        无 lua）→ /cgi-bin/luci 403，删除；
+#     b) nginx init 若仍存在（历史固件/依赖漂移）则停用，uhttpd 接管 80/443。
+if [ -f /etc/config/uhttpd ]; then
+    uci -q delete uhttpd.main.lua_prefix
+    uci commit uhttpd
+    /etc/init.d/uhttpd enable
+fi
+if [ -x /etc/init.d/nginx ]; then
+    /etc/init.d/nginx disable
+    /etc/init.d/nginx stop
+fi
+
 exit 0
