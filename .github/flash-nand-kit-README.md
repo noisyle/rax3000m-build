@@ -1,4 +1,4 @@
-本 kit 为 OpenWrt v25.12.6 自构建产物，采用 mzwrt Flash-NAND「三件套」形态：
+本 kit 为 OpenWrt v25.12.6 自构建产物，采用 Flash-NAND「三件套」形态：
 **preloader + recovery + sysupgrade**，另附 OpenWrt 官方链 fip 一件。
 构建管线：`noisyle/rax3000m-build`。
 

@@ -91,8 +91,14 @@ uci -q delete dropbear.main._direct
 #    UPnP 是 NAT 打洞服务，家庭网默认不常开；Phase D 确认有 NAT 需求时
 #    在 LuCI「服务→通用即插即用」开启（或 uci set upnp.config.enabled='1'）。
 #    config 段若被 defconfig 缺省则由本行显式落 enabled=0，双保险。
-uci -q set upnp.config.enabled='0'
-/etc/init.d/miniupnpd disable 2>/dev/null
+#    [ -x ] 防卫（2026-12-12 mtk 分支加固）：包不在（纯基线/未来瘦身）时
+#    跳过整段——本脚本被 boot 以子 shell source，裸命令 127 退出会中断
+#    后续 #7/#8 且脚本不自删（每次开机重试），同 #3 sysntpd 防卫思路。
+if [ -x /etc/init.d/miniupnpd ]; then
+    uci -q set upnp.config.enabled='0'
+    /etc/init.d/miniupnpd disable
+    logger -t 99-rax3000m-custom "miniupnpd 已预置为默认关"
+fi
 
 # 7) MTK 硬件转发开（2026-12-08 项目目标「集成 MTK 相关优化」，mzwrt 固件同款默认）
 #    flow_offloading（软件）+ flow_offloading_hw（MT7981 PPE 硬件 NAT）+ packet_steering
@@ -127,5 +133,33 @@ uci set chrony.ntp_aliyun2.iburst='1'
 uci set chrony.ntp_tencent=server
 uci set chrony.ntp_tencent.hostname='time1.cloud.tencent.com'
 uci set chrony.ntp_tencent.iburst='1'
+
+# 9) turboacc 拥塞控制对齐 BBR（2026-12-13 r35 实机发现：闭源基线的
+#    luci-app-turboacc-mtk 预置 tcpcca='cubic'，init 时序晚于 sysctl.d，
+#    会把 99-rax3000m-tuning.conf 的 bbr 盖回 cubic——实测 r35 出厂即
+#    cubic。走 turboacc 自己的配置键设回 bbr，与其 init 同源持久。
+#    与 main 的 BBR 定编一致；弱信号远端链路下 BBR 对延迟收益更直接。
+#    防卫：turboacc 仅 mtk 分支存在，包不在时静默跳过。
+if [ -f /etc/config/turboacc ]; then
+    uci -q set turboacc.config.tcpcca='bbr'
+    logger -t 99-rax3000m-custom "turboacc tcpcca 已对齐 bbr"
+fi
+
+# 10) Web 前端切回 uhttpd（2026-12-13 用户拍板）：「管理权 → HTTP(S) 访问」页
+#     属于 uhttpd，而闭源基线实际由 nginx 伺服——页面管理对象与实际服务不一致。
+#     uhttpd 全链已验证（uhttpd-mod-ubus RPC / /www / ucode dispatcher），行为
+#     对齐 main（80 直进无跳转、无自签证书警告）。两处残渣清理：
+#     a) 基线遗留 uhttpd.main.lua_prefix 指向不存在的 lua SGI（ucode-LuCI 分支
+#        无 lua）→ /cgi-bin/luci 403，删除；
+#     b) nginx init 若仍存在（历史固件/依赖漂移）则停用，uhttpd 接管 80/443。
+if [ -f /etc/config/uhttpd ]; then
+    uci -q delete uhttpd.main.lua_prefix
+    uci commit uhttpd
+    /etc/init.d/uhttpd enable
+fi
+if [ -x /etc/init.d/nginx ]; then
+    /etc/init.d/nginx disable
+    /etc/init.d/nginx stop
+fi
 
 exit 0
