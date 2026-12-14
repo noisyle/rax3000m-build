@@ -82,6 +82,34 @@ workflow 独立步骤 + 防呆校验（详见 flash-and-layout 文档）。
   sysctl.d，直接写 `CONFIG_TCP_CONG_BBR=y` 无效（netsupport.mk 是通用内核模块表，
   平台无关）。
 
+### 4.1 TCP 拥塞调优：128MB 裁剪版，不照抄 RAX（2026-12-14）
+
+RAX/N1 的 `99-*-tuning.conf` 是 1GB+ RAM 设备的参数，K2P（128MB）**不能整文件复制**。
+本分支 `.config` 加 `kmod-tcp-bbr=y`，`files/etc/sysctl.d/99-k2p-tuning.conf` 做如下裁剪：
+
+| 参数 | RAX/N1 原值 | K2P 值 | 理由 |
+|---|---|---|---|
+| `tcp_congestion_control` | bbr | bbr | 核心收益，保留 |
+| `default_qdisc` | fq_codel | fq_codel | 内核内置，BBR pacing 配套 |
+| `tcp_fastopen/mtu_probing/slow_start_after_idle` | 3/1/0 | 同 | 纯 sysctl，零开销 |
+| `nf_conntrack_max` | 32768 | **16384** | 按需分配；AP 兼备用网关连接数有限，上限减半 |
+| `vm.min_free_kbytes` | 16384 | **4096** | RAX 预留 16MB 合理；K2P 128MB 预留 16MB=12.5%，会提前触发直接回收、加剧 mihomo 换页（现役 RSS 31.7MB 时 available 仅 ~6MB） |
+| `tcp_rmem/wmem` max | 8388608 (8MB) | **4194304 (4MB)** | BDP 上限砍半，代理单连接用不到 8MB |
+
+其他要点：
+- **时序纪律**：busybox `sysctl -p` 遇第一个失败键即中止后续全部行；可能失败的
+  `tcp_congestion_control=bbr`、`default_qdisc=fq_codel` 放文件末尾。
+  `99-` 前缀保证在 kmod 自带的 `12-tcp-bbr.conf` 之后。
+- **无 turboacc 回盖坑**：RAX 需 `99-rax3000m-custom #9` 用 turboacc 配置键把被
+  init 时序盖回 cubic 的值钉回 bbr；K2P 官方基座无 turboacc，不存在此覆盖源。
+- **收益边界**：BBR 作用于 mihomo 出站 VLESS+TCP+Vision 那条内核 TCP；直连长流走
+  MT7621 PPE 硬件卸载不经过拥塞控制，旁路由客户端转发流量不参与。体感瓶颈仍是
+  softfloat 加密（0.9–2.7s）与节点线路，BBR 只改善链路填充度。
+- **Verify 门禁**：`kmod-tcp-bbr=y` 正检 + tuning 文件存在 + `min_free_kbytes=4096`
+  断言（防将来误合入 RAX 原值）。
+- **CPU 型号更正**：MT7621A = 双核 880MHz MIPS 1004Kc；`mipsel_24kc` 是 OpenWrt
+  ABI 架构名，不是「单核 24Kc」。
+
 ## 五、远程运维踩坑（Windows 工作机 ↔ OpenWrt 设备）
 
 1. **PowerShell 管道给 ssh 会注入 CRLF**：`"..." | ssh host ash` 里每行带 `\r`，

@@ -119,6 +119,18 @@ jobs:
             exit 1
           fi
           echo 'OK: eip93 已精简（target DEFAULT 覆盖生效）'
+          grep -q '^CONFIG_PACKAGE_kmod-tcp-bbr=y' .config \
+            || { echo '::error::kmod-tcp-bbr 丢失：BBR 拥塞控制不可用（99-k2p-tuning.conf 的 bbr 行将失败并中止该文件后续键）'; exit 1; }
+          echo 'OK: kmod-tcp-bbr=y（TCP 拥塞控制）'
+          # 调优文件必须烤进 rootfs（files/ 已在前面 cp -r 到 openwrt/files/）。
+          test -s files/etc/sysctl.d/99-k2p-tuning.conf \
+            || { echo '::error::99-k2p-tuning.conf 缺失：BBR/fq_codel/mtu_probing 等运行期调优未进固件'; exit 1; }
+          grep -q '^net.ipv4.tcp_congestion_control=bbr$' files/etc/sysctl.d/99-k2p-tuning.conf \
+            || { echo '::error::99-k2p-tuning.conf 缺 bbr 行'; exit 1; }
+          # 128MB RAM 裁剪断言：min_free_kbytes 必须是 4096，不能照抄 RAX 的 16384。
+          grep -q '^vm.min_free_kbytes=4096$' files/etc/sysctl.d/99-k2p-tuning.conf \
+            || { echo '::error::min_free_kbytes 非 4096：K2P 仅 128MB，照抄 RAX 16384 会加剧内存回收压力'; exit 1; }
+          echo 'OK: 99-k2p-tuning.conf 已烤入（bbr + 128MB 裁剪值 min_free=4096）'
 
       - name: Download sources
         working-directory: openwrt
