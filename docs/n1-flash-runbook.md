@@ -7,7 +7,7 @@
 
 1. **U 盘先行**：新镜像先写 U 盘启动验证，不直接覆盖现役 eMMC。
 2. **openwrt-ddbr 备份**：动 eMMC 前用 openwrt-ddbr 全盘备份，确认备份可读再继续。
-3. **bootloader：先不写，起不来再写（两步法，2026-12-12 定）**：上游 `luci-app-amlogic` 默认 `amlogic_write_bootloader=0`，写/不写只是安装脚本的第 1 个参数（`no` 时打印 `Did not change the original bootloader.`），**不是安装前置**；脚本自己会先 `dd` 备份主区前 4MB 到 `/root/BackupOldBootloader.img`。步骤：① ddbr 全盘备份并确认可读 + `boot0`/`boot1`/U-Boot 各 dump 一份记 sha256（现役 `/root/BackupOldBootloader.img` sha256 = `ef457c81…` 可对照）；② 以 `0` 安装，**不覆盖 U-Boot**，重启验证 eMMC 能否启动；③ 起不来 → 插 U 盘重装，把该项改 `1`（或命令行传 `yes`）一次写入。前提：TTL 串口在手、U 盘启动已验证。
+3. **bootloader：先不写，起不来再写（两步法，2026-12-12 定）**：上游 `luci-app-amlogic` 默认 `amlogic_write_bootloader=0`，写/不写只是安装脚本的第 1 个参数（`no` 时打印 `Did not change the original bootloader.`），**不是安装前置**；脚本自己会先 `dd` 备份主区前 4MB 到 `/root/BackupOldBootloader.img`。步骤：① ddbr 全盘备份并确认可读 + `boot0`/`boot1`/U-Boot 各 dump 一份记 sha256（注意：`/root/BackupOldBootloader.img` 是安装脚本在 2024-01 写现役固件前留存的**安装前快照**，sha256 = `ef457c81…`，只作历史对照，不代表当前在跑的 U-Boot；现场 dump 的当前指纹另行记录）；② 以 `0` 安装，**不覆盖 U-Boot**，重启验证 eMMC 能否启动；③ 起不来 → 插 U 盘重装，把该项改 `1`（或命令行传 `yes`）一次写入。前提：TTL 串口在手、U 盘启动已验证。
 4. **物理可达**：准备 TTL 串口（USB-TTL，N1 需短接/进入方式按实机确认），以便 U 盘失败时救回。
 5. **可分步验证**：网关 → DNS → 代理，任一环失败即停，不在半配置状态下继续。
 
@@ -68,7 +68,7 @@ openwrt-ddbr 全盘备份 → 确认备份文件可读
 - 安装入口已随镜像烤入（`luci-app-amlogic`，预置 `amlogic_write_bootloader=0`、`amlogic_shared_fstype=btrfs`）；命令行等价路径是 `/usr/sbin/openwrt-install-amlogic`，第 1 参数即 `yes`/`no`（flippy 原版把它软链成 `/root/install-to-emmc.sh`）。要临时写 bootloader，`uci set amlogic.config.amlogic_write_bootloader=1 && uci commit amlogic` 后重装即可。
 - 宝盒**在线升级刻意关闭**（`amlogic_firmware_tag` 设为永不命中的关键字），所以「检查更新」报「无匹配 tag」是预期行为，不是故障；装固件靠上传/本地文件。
 - 两步法的判据：**eMMC 起不来且屏幕停在 U-Boot 提示/黑屏** → 多半是旧 U-Boot 读不懂新 `boot.scr`，重装并写 bootloader；**能进内核但挂根失败** → 是分区/rootfs 问题，写 bootloader 也救不了，回 ddbr 备份。
-- 写 bootloader 会覆盖现役 U-Boot。覆盖前那份 dump 是唯一退路：`dd if=BackupOldBootloader.img of=/dev/mmcblk0 bs=1M count=4 conv=fsync`（TTL 下操作），再不行走 USB Burning Tool / TTL。
+- 写 bootloader 会覆盖现役 U-Boot。覆盖前**现场 dump 的当前 U-Boot**才是退路；`BackupOldBootloader.img` 是 2024-01 安装前快照，不代表当前版本。现役机 eMMC 节点为 `/dev/mmcblk2`（`PARTITION_CONFIG=0x00`，从用户区引导），不是 `/dev/mmcblk0`。恢复正道是 U 盘启动后重跑宝盒/安装脚本重写 U-Boot + 分区表；U-Boot 损坏到无法 U 盘启动时再走 TTL / USB Burning Tool。切勿裸 dd `S905D-PhicommN1-bootloader.img`（其 MBR 全空）。
 - 分区布局由 packit 固定为 `fat32 boot(384M) + btrfs rootfs(2048M)`，与现役 flippy 的 `512M/960M/960M/4.6G` 不同；eMMC 7.3G 会有未分配尾部余量，需要时再扩 p2。
 
 ## 回滚
