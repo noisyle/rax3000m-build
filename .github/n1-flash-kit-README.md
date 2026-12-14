@@ -16,6 +16,12 @@
 - **刷前备份**：eMMC 先 `openwrt-ddbr` 全盘备份，并 dump `boot0`/`boot1` 与 U-Boot 分区；factory 分区（无线校准）勿动。
 - **安装入口**：镜像已烤入晶晨宝盒（`luci-app-amlogic`），`/etc/config/amlogic` 预置 `amlogic_write_bootloader=0`、`shared_fstype=btrfs`，即**默认不覆盖 bootloader**（两步法第一步）。eMMC 起不来时再 `uci set amlogic.config.amlogic_write_bootloader=1` 后重装。宝盒「检查更新」报「无匹配 tag」是预期（在线升级刻意关闭），装固件靠上传本地 `.img.gz`。
 - **内核版本口径**：镜像跑 6.12.121（flippy），rootfs 原料自带 6.12.112 模块已被打包器剔除。
+- **BBR 实机自查**：BBR 模块在不在镜像里 ≠ 运行期真的启用（flippy 87+o 旧机就是模块在位、`sysctl.d` 也写了 `=bbr`，但启动时模块未就绪导致设置失败，实际跑 cubic）。刷机进系统后执行：
+  ```sh
+  sysctl net.ipv4.tcp_congestion_control    # 期望 bbr；若 cubic 见下
+  sysctl net.core.default_qdisc              # 期望 fq_codel
+  ```
+  若显示 `cubic`，运行期修复：`modprobe tcp_bbr && sysctl -w net.ipv4.tcp_congestion_control=bbr`（仅对新连接生效）；要持久化则确认 `/etc/modules.d/` 含 `tcp-bbr` 且其在 `sysctl.d` 之前加载。注意 BBR 只作用于 N1 自身发出的 TCP（如 xray 出站），不加速旁路由转发的客户端流量。
 
 ## 溯源件
 
