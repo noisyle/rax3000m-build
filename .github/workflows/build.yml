@@ -103,12 +103,27 @@ jobs:
           echo "OPENWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "克隆完成：$OPENWRT_TAG = $(git -C openwrt rev-parse HEAD)"
 
-      - name: Setup feeds (official only)
+      # 2026-12-14 代理定稿：官方 feed 全量 install -a；passwall 两 feed 只按需
+      # 装 .config 引用包（scoped，照抄 RAX main 阶段 2）——不 install -a 第三方：
+      # 避免上百无关 symlink、避免同名包覆盖官方版（官方 net/v2ray-geodata 等 geo
+      # 包若被覆盖会改版本来源；passwall_packages 的 xray-core 同名包官方在前不覆盖）。
+      # 供料范围（钉版 commit 与 main 完全一致，26.12.1-1 = 2026-12-09 实机同版）：
+      #   passwall_packages@1ad2270 → chinadns-ng / dns2socks / tcping / ipt2socks
+      #     （官方 feed 无，LUCI_DEPENDS + Nftables_TP select 硬需）
+      #   passwall_luci@7b42a315 → luci-app-passwall / luci-i18n-passwall-zh-cn
+      #   unzip / ip-full / ca-certificates 为官方 feed 包，随 install -a 建链。
+      # geo 与核心不供料（软件页 / App Update 页在线渠道，见 .config Layer 1 段）。
+      # ^sha 语法铁律：`;` 后接的是分支名，见 docs/build-troubleshooting.md。
+      - name: Setup feeds (official + passwall_packages + passwall_luci scoped)
         working-directory: openwrt
         run: |
-          # Layer 0 无第三方 feed：只跑官方 update/install，与「钉版 + 极简」一致。
+          set -euo pipefail
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          echo "src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git^1ad22706a9377880628a6fd334c6a20298d1281e" >> feeds.conf.default
+          echo "src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git^7b42a315d8cf94790cc2f6cac0db530f2ad6e453" >> feeds.conf.default
+          ./scripts/feeds update passwall_packages passwall_luci
+          ./scripts/feeds install chinadns-ng dns2socks tcping ipt2socks luci-app-passwall luci-i18n-passwall-zh-cn
 
       - name: Clone luci-app-amlogic (pinned commit)
         run: |
@@ -146,9 +161,10 @@ jobs:
         working-directory: openwrt
         run: make defconfig
 
-      - name: Verify target and Layer 0 packages
+      - name: Verify target and package sets
         working-directory: openwrt
         run: |
+          set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           # 目标三符号（armsr 单 DEVICE，无 TARGET_MULTI_PROFILE）
           grep -q '^CONFIG_TARGET_armsr=y' .config || fail "目标符号丢失：CONFIG_TARGET_armsr"
@@ -166,12 +182,43 @@ jobs:
           for p in parted e2fsprogs dosfstools fdisk losetup lsblk pv uuidgen jq curl bash blkid block-mount; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || fail "晶晨宝盒依赖缺失：CONFIG_PACKAGE_${p}"
           done
-          # 负向门禁：Layer 0 不得混入代理核心/容器。
-          # =y 才算烤入；=m 或注释行不算（Layer 0 明确不出现这些包）。
-          for p in luci-app-passwall luci-app-dae dae dockerd docker; do
-            grep -q "^CONFIG_PACKAGE_${p}=y" .config && fail "Layer 0 负向门禁命中：不应烤入 ${p}"
+          echo "OK: 目标三符号 + tar.gz + apk + Layer 0 包集齐全（含晶晨宝盒及其安装依赖）"
+
+          # ---- Layer 1 PassWall 门禁（照抄 RAX main 阶段 2，机制与踩坑同源）----
+          for p in luci-app-passwall luci-i18n-passwall-zh-cn \
+                   luci-app-passwall_Nftables_Transparent_Proxy unzip ip-full ca-certificates; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config || fail "Layer 1 代理包丢失：CONFIG_PACKAGE_${p}"
           done
-          echo "OK: 目标三符号 + tar.gz + apk + Layer 0 包集齐全（含晶晨宝盒及其安装依赖），负向清单干净"
+          # INCLUDE_ 组件全钉 off：aarch64 上 SingBox/Xray 等 default y 会 select
+          # 官方核心包（拖 kmod-inet-diag——上游 25.12 generic 内核不编 = 死路）
+          # + 数 MB 组件，必须显式 not set（N1 armsr 与 RAX 同为 aarch64）。
+          for sym in Geoview SmartDNS Haproxy Hysteria NaiveProxy \
+                     Shadowsocks_Rust_Client Shadowsocks_Rust_Server \
+                     ShadowsocksR_Libev_Client ShadowsocksR_Libev_Server \
+                     Shadow_TLS Simple_Obfs SingBox V2ray_Geodata V2ray_Plugin \
+                     Xray Xray_Plugin; do
+            grep -q "^# CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${sym} is not set$" .config \
+              || fail "INCLUDE_${sym} 未钉 off：aarch64 default y 会 select 核心/组件，检查 .config INCLUDE_ 段"
+          done
+          echo "OK: INCLUDE_ 组件全 off（16 项，防 default y 漂移）"
+          # Iptables_TP 被回填 =y 即异常（fw4 系统应走 Nftables_TP，会拖 iptables 全家桶）
+          grep -q '^CONFIG_PACKAGE_luci-app-passwall_Iptables_Transparent_Proxy=y' .config \
+            && fail "Iptables_Transparent_Proxy 被回填 =y：fw4 系统应走 Nftables_TP"
+          # ipt2socks 必须在最终 .config（Nftables_TP select 项）：feeds install 漏建
+          # symlink 时 select 静默忽略（run#22 实证机制），此门禁兜底
+          grep -q '^CONFIG_PACKAGE_ipt2socks=y' .config \
+            || fail "ipt2socks 丢失：Nftables_TP 组件 select 项未生效——feeds install 漏建 symlink 或组件未选"
+          echo "OK: ipt2socks（Nftables_TP select 项在位）+ Iptables_TP 未回填"
+          # 负向门禁：geo 与核心永远不烤（页面可装 / 死路依赖）。
+          grep -qE '^CONFIG_PACKAGE_v2ray-(geoip|geosite)=(y|m)$' .config \
+            && fail "geo 数据被烤入：静态快照会静默过时且白占 ~5.2MB；重刷后软件页官方源直装"
+          grep -qE '^CONFIG_PACKAGE_(sing-box|xray-core)=(y|m)$' .config \
+            && fail "sing-box/xray-core 被选入：上游包硬依赖 kmod-inet-diag；核心走 PassWall App Update 页"
+          # 容器/其他全家桶不进镜像
+          for p in luci-app-dae dae dockerd docker; do
+            grep -q "^CONFIG_PACKAGE_${p}=y" .config && fail "负向门禁命中：不应烤入 ${p}"
+          done
+          echo "OK: geo/核心/容器未烤入（软件页 / App Update 页渠道），负向清单干净"
 
       - name: Download sources
         working-directory: openwrt

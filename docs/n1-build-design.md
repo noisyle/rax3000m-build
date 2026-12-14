@@ -2,7 +2,8 @@
 
 > 本分支为斐讯 N1（S905D）旁路由固件的**工程记录与编译基线**，2026-12-11 从 `main` 切出。
 > 基座为 OpenWrt 官方 **v25.12.6** 的 `armsr/armv8/generic` rootfs，内核由 `ophub` 打包器注入 flippy 6.12.121。
-> 目标：继承 `main` 的工程纪律（钉版、Verify、溯源、体积门禁），以极简包集换旁路由可用性；科学上网方案待定。
+> 目标：继承 `main` 的工程纪律（钉版、Verify、溯源、体积门禁），以相对轻量包集换旁路由可用性；
+> 代理方案 2026-12-14 定稿（PassWall+xray，照抄 RAX 阶段 2），详见 `n1-proxy-options.md`。
 > 本文件是设计定稿；现状调研见 `n1-current-state.md`，参考项目对比见 `n1-project-comparison.md`，刷机纪律见 `n1-flash-runbook.md`。
 
 ## 用户五项确认（2026-12-11）
@@ -11,7 +12,7 @@
 |---|---|---|
 | 1 | 设备角色 | **旁路由**，单 eth0，沿用现役拓扑（N1 `192.168.188.1`，上游主路由 `.254`） |
 | 2 | 基座 | **跟随官方 OpenWrt 25.12**，不跟 fork 分支 |
-| 3 | 包集 | **继承极简思路**，仅引入必要或有明显收益的依赖；科学上网方案待定 |
+| 3 | 包集 | **相对轻量**（N1 存储充足，不照搬 RAX/K2P 的极度精简）；仅引入必要、有明显收益、或无法在线安装的依赖。2026-12-14 补充：代理依赖按 RAX 阶段 2 配方烤入 |
 | 4 | 晶晨宝盒在线升级 | **暂不考虑**（现役设备从未使用） |
 | 5 | 分支形态 | **单独建立分支**，保留工程记录；分支名 `n1-s905d-minimal` |
 
@@ -99,7 +100,7 @@ workflow_dispatch（仅手动）
   - 插件运行前提由打包器满足：packer 会在镜像内写 `/etc/flippy-openwrt-release`（`PLATFORM=amlogic / SOC=s905d / BOARD=n1`），插件白名单含 `amlogic`；run #30 镜像内已实证存在该文件。
   - 在线升级**刻意不可用**：`amlogic_firmware_tag` 设为永不命中的关键字，避免误把 ophub/flippy 通用镜像升级上来。
 
-## Layer 0 `.config` 基线（代理方案待定前）
+## Layer 0 `.config` 基线（Layer 1 代理见下节）
 
 ```text
 CONFIG_TARGET_armsr=y
@@ -127,9 +128,40 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 | `kmod-tcp-bbr` | VLESS/Vision 类 TCP 代理收益明显、成本极低；若改纯 UDP/eBPF 再撤。⚠️ 打包器会丢弃 rootfs 自带模块，最终 BBR 取决于 flippy 6.12.121 内核包——**run #30 已实证该包含 `tcp_bbr.ko`**。三方对比与退路见 `n1-project-comparison.md` §七 |
 | `luci-app-amlogic` + `luci-i18n-amlogic-zh-cn` | eMMC 安装/备份/恢复的唯一入口（官方 armsr rootfs 无安装工具）。三个参考实现（flippy 原版、nantayo、Cloud-N1）全部以该插件为安装入口，nantayo 更显式 `amlogic_write_bootloader '1'`。来源与依赖见上节 |
 
-**Layer 0 明确不烤：** docker/podman/samba/dae/passwall/ssr-plus、geo 数据、代理核心、USB 存储 kmod（确认 USB 启动缺模块再加）、WiFi 相关（旁路由不需要 AP6255）。
+**明确不烤：** docker/podman/samba/dae/ssr-plus、geo 数据、代理核心（详见 Layer 1）。
+USB 存储 / 无线 / LED 驱动无需在 `.config` 处理——flippy 6.12.121 内核整包已含全部 .ko
+（37 种 USB 网卡、brcmfmac、openvfd 等），打包器清空 rootfs 模块后整包注入；用户已确认
+保持单口旁路由（不启用 USB 网卡 / AP6255），前面板仅 PHICOMM 单色指示灯、无可编程屏
+（2026-12-14 实测确认），故不引入任何 LED 驱动。有效控制层是运行期 `modules.d` 加载清单。
 
-代理方案确定后，Layer 1 按 `main` 的隐性依赖审计补：app + i18n + chinadns-ng/dns2socks/tcping/ipt2socks + ip-full + unzip；核心走 App Update 或运行时渠道，不在 Layer 0 预置。
+## Layer 1：PassWall 代理（2026-12-14 定稿）
+
+照抄 RAX `main` 阶段 2 实机验证配方（完整取舍与隐性依赖审计见 `n1-proxy-options.md`）：
+
+```text
+CONFIG_PACKAGE_luci-app-passwall=y
+CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y
+CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y
+CONFIG_PACKAGE_unzip=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_ca-certificates=y
+# INCLUDE_ 16 项 + Iptables_TP 全钉 not set
+```
+
+- **供料**：`build.yml` 的 Setup feeds 步追加两个钉版 feed（scoped）——
+  `passwall_packages@1ad2270`（chinadns-ng/dns2socks/tcping/ipt2socks，官方源无）、
+  `passwall_luci@7b42a315`（app + i18n，26.12.1-1）。unzip/ip-full/ca-certificates 官方源。
+- **app 烤入理由**：LuCI 软件页对第三方签名 apk 拒装（UNTRUSTED signature，无
+  `--allow-untrusted` 开关），app 是重刷恢复路径唯一无法页面化步骤。
+- **unzip 烤入理由**：App Update 解 xray zip 唯一工具（api.lua 硬探测，busybox 无 applet）。
+- **ip-full 烤入理由**：app 的 `LUCI_DEPENDS` 含 `+ip-full`，不显式选则与 ip-tiny world 冲突。
+- **INCLUDE_ 16 项钉 off**：aarch64 上 SingBox/Xray 等 default y 会 select 官方核心包
+  （拖 kmod-inet-diag 死路）+ 数 MB 组件。Verify 逐项断言。
+- **geo/核心不烤**：geo 静态快照会静默过时（软件页官方源直装）；核心走 App Update 页。
+- **首启预置**：新增 `files/etc/uci-defaults/zz-n1-passwall`（geo 源 jsdelivr + 每日 4:00），
+  `zz-` 前缀保证在 passwall 自带 uci-defaults 之后执行。
+- **Verify 门禁**：app/i18n/Nftables_TP/unzip/ip-full/ca-certificates 正检、16 项 INCLUDE_ off、
+  ipt2socks 在位、geo/核心/容器负检、Iptables_TP 回填检测。
 
 ## 旁路由首启预置 `files/etc/uci-defaults/99-n1-custom`
 
@@ -137,7 +169,7 @@ CONFIG_PACKAGE_kmod-tcp-bbr=y
 2. 不创建 WAN，`eth0` 不跑 DHCP client。
 3. `ip_forward=1`；firewall LAN → LAN forward ACCEPT（OpenWrt 默认只放 LAN→WAN，这是现役旁路由关键）。
 4. `dhcp.lan`：启用，地址池 `192.168.188.2–101`，12h；**不写 `dhcp_option=3`**，下发网关 = N1 自身。
-5. DNS：dnsmasq 监听 53；**注入兜底上游 `192.168.188.254` + `noresolv=1`**。原因（run #30 rootfs 实证）：单口旁路由无 WAN，dnsmasq 的 `resolvfile=/tmp/resolv.conf.d/resolv.conf.auto` 由 netifd 从「带 DHCP/DNS 的接口」填充，lan 是 static → 该文件恒空 → 不写这两行则客户端拿到 N1 作 DNS 却**全域名解析失败**（连国内域名都不行）。Layer 1 定稿后换成 smartdns/分流链，只改这一处。
+5. DNS：dnsmasq 监听 53；**注入兜底上游 `192.168.188.254` + `noresolv=1`**。原因（run #30 rootfs 实证）：单口旁路由无 WAN，dnsmasq 的 `resolvfile=/tmp/resolv.conf.d/resolv.conf.auto` 由 netifd 从「带 DHCP/DNS 的接口」填充，lan 是 static → 该文件恒空 → 不写这两行则客户端拿到 N1 作 DNS 却**全域名解析失败**（连国内域名都不行）。Layer 1 定稿后由 PassWall 接管 conf-dir 分流，`zz-n1-passwall` 预置 geo 更新，不改这一处兜底上游。
 6. 默认路由：`192.168.188.254` 写入 `/etc/config/network` 的 route 段；沿用现役两条静态路由（`.199.0/24`、`.177.0/24`）。
 7. apk 源切清华镜像（`/etc/apk/repositories.d/distfeeds.list`）。
 8. 时区 `Asia/Shanghai`，chrony 多源 + iburst。
@@ -162,7 +194,7 @@ build-info.txt / kit-sha256sums.txt / README.md
 - **正向门禁**：`luci-app-amlogic` + `luci-i18n-amlogic-zh-cn` 必须烤入，且 15 项安装依赖（parted/e2fsprogs/dosfstools/fdisk/losetup/lsblk/pv/uuidgen/jq/curl/bash/blkid/block-mount…）逐个断言 `=y`——缺任一都会让「安装到 eMMC」在实机失败
 - `img.gz` 非空 + `gzip -t`
 - kit 实体文件 sha256 自洽
-- 负向门禁：docker / dae / passwall 不在 Layer 0（`luci-app-amlogic` 已从负向移出，改为正向必检）
+- 正向门禁（2026-12-14 起）：passwall app/i18n/Nftables_TP/unzip/ip-full/ca-certificates 必须烤入，16 项 INCLUDE_ 必须 off，ipt2socks 必须在位；负向门禁：geo / 核心 / 容器不烤（`luci-app-amlogic` 与 passwall 均为正向必检）
 - **BBR 模块**：软断言改为**扫镜像本体**——`gzip -dc *.img.gz | grep -a -q 'tcp_bbr\.ko'`（ext4 目录项与 `modules.dep`/`modules.builtin` 均明文存模块名）。命中即通过（模块或内建两者 BBR 均可用），缺失只 `::warning::` 不阻断。
   > run #30 教训：原实现断言 `/opt/kernel/modules-6.12.121.tar.gz`，是**三重猜测全错**——remake 的 `kernel_path` 是 `${action_path}/make-openwrt/kernel`（非 `/opt/kernel`）、模块包名带 `-flippy-95+o` 后缀、且 `.tar.gz` 解压后即被 `rm -f` 删除。断言因此空转，报的是「找不到文件」而非「缺 bbr」，属"写了但从未生效"。改扫镜像本体后与 packer 内部布局解耦。
 
@@ -172,7 +204,8 @@ build-info.txt / kit-sha256sums.txt / README.md
 - [x] `.config` + `files/etc/uci-defaults/99-n1-custom` + sysctl —— 2026-12-11 落地
 - [x] 打包器参数源码级核实（action.yml 输入名、`-u/-k/-a/-s`、`$PACKAGED_OUTPUTPATH`、产物名、设备符号）—— 2026-12-11
 - [x] 首次 Actions 构建验证 —— run #30（2026-12-11，commit `9fa4a63`，59m16s）成功；kit 9 件齐、摘要自洽、manifest 210 包负向全 0、overlay 全进 rootfs、镜像内含 `tcp_bbr.ko` 与 `6.12.121-flippy-95+o` 内核串
-- [ ] 科学上网方案定稿（候选与取舍见 `n1-proxy-options.md`）
-- [ ] **重新构建验证**：`d2a640c`（BBR 断言改扫镜像 + kit README 改名）与 `AMLOGIC_REF`/DNS 兜底几处改动，都还没经过真实 CI——run #30 跑的是 `9fa4a63`。下一次构建要同时确认：正向门禁过、镜像内可 `modprobe`、宝盒界面在。
+- [x] 科学上网方案定稿（2026-12-14：PassWall+xray，照抄 RAX 阶段 2；取舍见 `n1-proxy-options.md`）
+- [x] Layer 1 落地：`.config` passwall 包集 + workflow 双 feed 供料与 Verify 门禁 + `zz-n1-passwall` 预置（2026-12-14）
+- [ ] **重新构建验证**：`d2a640c`（BBR 断言改扫镜像 + kit README 改名）、`AMLOGIC_REF`/DNS 兜底、以及 2026-12-14 的 Layer 1 代理改动，都还没经过真实 CI——run #30 跑的是 `9fa4a63`。下一次构建要确认：正向门禁过（含 passwall app/i18n/四件/unzip/ip-full）、16 项 INCLUDE_ off、镜像内可 `modprobe`、宝盒界面在、passwall 菜单出现。
 - [ ] 首次 U 盘实测 → eMMC 安装（**已改为经晶晨宝盒，允许写 bootloader**），按 `n1-flash-runbook.md`
 - [x] 推送本分支到远端 —— `n1-s905d-minimal` 已上 origin（2026-12-11）
