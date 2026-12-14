@@ -113,7 +113,11 @@ jobs:
           echo 'OK: kmod-tun=y（TUN/TAP 设备）'
           grep -q '^CONFIG_PACKAGE_kmod-lib-lz4=y' .config \
             || { echo '::error::kmod-lib-lz4 丢失：zram lz4 算法不可用（99-k2p-custom #8 将静默回退 lzo，代理换页 CPU 税优化失效）'; exit 1; }
-          echo 'OK: kmod-lib-lz4=y（zram lz4，见 99-k2p-custom #8）'
+          # 6.12 起 zram 后端不经 crypto API（2026-12-15 #41 真机证伪 kmod-lib-lz4 单包方案），
+          # 必须启用内核后端符号，否则 comp_algorithm 无 lz4 可选（FORCE_LZO 仅在无其他后端时自动为真）
+          grep -q '^CONFIG_KERNEL_ZRAM_BACKEND_LZ4=y' .config \
+            || { echo '::error::KERNEL_ZRAM_BACKEND_LZ4 丢失：6.12 zram 后端未启用，lz4 算法不可用（zram 静默回退 lzo-rle）'; exit 1; }
+          echo 'OK: kmod-lib-lz4=y + KERNEL_ZRAM_BACKEND_LZ4=y（zram lz4，见 99-k2p-custom #8）'
           if grep -q '^CONFIG_PACKAGE_kmod-crypto-hw-eip93=y' .config; then
             echo '::error::kmod-crypto-hw-eip93 仍在：精简 A 组（target DEFAULT 注入项）未生效'
             exit 1

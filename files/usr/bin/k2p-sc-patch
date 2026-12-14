@@ -54,6 +54,9 @@ else
         }
         { print }
     ' "$INIT" > "$INIT.new" && mv "$INIT.new" "$INIT"
+    # mv 会丢弃原文件权限位（2026-12-15 #41 现场复现：init.d 变 644 导致
+    # start.sh 报 Permission denied）——补回执行位
+    chmod +x "$INIT"
     echo "P1 boot-race fix: 已注入（备份 $INIT.bak-bootrace）"
 fi
 
