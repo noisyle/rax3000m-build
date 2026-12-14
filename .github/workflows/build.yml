@@ -131,6 +131,14 @@ jobs:
           grep -q '^vm.min_free_kbytes=4096$' files/etc/sysctl.d/99-k2p-tuning.conf \
             || { echo '::error::min_free_kbytes 非 4096：K2P 仅 128MB，照抄 RAX 16384 会加剧内存回收压力'; exit 1; }
           echo 'OK: 99-k2p-tuning.conf 已烤入（bbr + 128MB 裁剪值 min_free=4096）'
+          # 无线整栈正向门禁：K2P 射频 = MT7615（不是老 K2 的 7603E+7612E）。
+          # r37/#39 曾整栈缺失（.config 从未显式勾选 + DEVICE_PACKAGES「自动带入」证伪），
+          # 且固件从未真刷过才未暴露。缺 wifi-scripts 时 radio 无法配置；缺驱动则双射频全灭。
+          for p in kmod-mt7615e kmod-mt7615-firmware wireless-regdb wifi-scripts iw; do
+            grep -q "^CONFIG_PACKAGE_${p}=y$" .config \
+              || { echo "::error::无线栈缺失：${p} 不在 .config（MT7615 整栈须显式勾选，见 .config 无线节）"; exit 1; }
+          done
+          echo 'OK: 无线整栈 5 项在列（mt7615e + firmware + regdb + wifi-scripts + iw）'
 
       - name: Download sources
         working-directory: openwrt
@@ -177,6 +185,13 @@ jobs:
             cp "$OUT/$f" "$KIT/"
           done
           echo 'OK: 溯源件四份齐（manifest 由 *.manifest 归一化）'
+
+          # 产物级无线门禁：构建成功 ≠ 包进 rootfs（r37/#39 教训），manifest 里必须逐个在列
+          for p in kmod-mt7615e kmod-mt7615-firmware wireless-regdb wifi-scripts iw kmod-mac80211 kmod-cfg80211; do
+            grep -q "^${p} " "$KIT/manifest" \
+              || { echo "::error::manifest 缺 ${p}：无线栈未进 rootfs（DEPENDS 链断裂或产物错位）"; exit 1; }
+          done
+          echo 'OK: manifest 实证无线栈 7 项在 rootfs（含 mac80211/cfg80211 依赖链）'
 
           # kit 自身指纹（先于 README 生成，避免自含；GNU sha256sum 格式）
           ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )

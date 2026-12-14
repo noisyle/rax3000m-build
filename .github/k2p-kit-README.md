@@ -11,7 +11,7 @@
 
 - **布局互斥**：本固件为 0x50000 公版布局，与上游官方 0xa0000 布局不可 sysupgrade 互刷；跨布局须经 OpBoot `upgrade.html` 选布局。
 - **刷前备份**：`sysupgrade -b` 配置备份 + firmware 区转储；factory 分区（无线校准 64K）勿动。
-- **首启预置**：时区 / apk 源 / LAN 192.168.2.254 / 无线开启 / NTP 由 `files/etc/uci-defaults/` 自动落地。
+- **首启预置**：时区 / apk 源 / LAN 192.168.3.1（2026-12-12 定编，旧 2.254 废止）/ 无线开启（MT7615 整栈，出厂开放网络需自行配置加密）/ NTP 由 `files/etc/uci-defaults/` 自动落地。
 
 ## 溯源件
 
