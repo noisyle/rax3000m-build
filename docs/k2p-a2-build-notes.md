@@ -84,7 +84,7 @@ workflow 独立步骤 + 防呆校验（详见 flash-and-layout 文档）。
 
 ### 4.1 TCP 拥塞调优：128MB 裁剪版，不照抄 RAX（2026-12-14）
 
-RAX/N1 的 `99-*-tuning.conf` 是 1GB+ RAM 设备的参数，K2P（128MB）**不能整文件复制**。
+RAX/N1 的 `99-*-tuning.conf` 按 RAX 512MB（run#11 实测）/ N1 2GB 的内存规模取值，K2P（128MB）**不能整文件复制**。
 本分支 `.config` 加 `kmod-tcp-bbr=y`，`files/etc/sysctl.d/99-k2p-tuning.conf` 做如下裁剪：
 
 | 参数 | RAX/N1 原值 | K2P 值 | 理由 |
