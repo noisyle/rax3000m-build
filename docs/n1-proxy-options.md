@@ -100,6 +100,110 @@ RAX 上 sing-box 的死路是 overlay 仅 ~80MiB，87MB 二进制过不了 `api.
    `nft list table inet passwall` 有 dstnat/mangle 链。⚠️ 上游若还挂着 K2P ShellCrash，
    direct 查询会被污染，验收前需暂停上游代理（RAX `proxy-integration.md` §四）。
 
+## DNS 方案定稿：passwall + chinadns-ng + adblock-fast 协同（2026-12-15）
+
+> 决定：新固件 DNS 分流后端固定为 **chinadns-ng**（不烤 smartdns，
+> `INCLUDE_SmartDNS` 钉 off），并把 `dns_redirect` 钉为 `0` 为**用户按需安装
+> adblock-fast** 让路。adblock-fast 本身**不烤入**，由用户在软件页自行安装。
+> 实现落在 `files/etc/uci-defaults/zz-n1-passwall`，build.yml 有对应门禁。
+
+### 1. 现役 N1 实测链路（只读核实，root@192.168.188.1）
+
+本节推翻本文上方"现役基线"表里 `dnsmasq → smartdns → conf-dir` 的旧口径，
+以 2026-12-15 SSH 实测为准：
+
+| 项 | 实测值 |
+|---|---|
+| passwall 版本 | `luci-app-passwall 4.72-2`（老版） |
+| `dns_mode` | `dns2tcp`；`chinadns_ng=1`，default_tag=`smart` |
+| chinadns-ng 命令行 | `-l 15354 -c 127.0.0.1#6053 -t 127.0.0.1#15353`，国内组 `-c` **正是 smartdns:6053** |
+| smartdns | `enabled=1`，`port=6053`，仅 119.29 / 223.5.5.5 国内上游 |
+| dnsmasq 进程数 | **1 个**（`/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c`） |
+| ACL | `acl_enable=0`（未起 ACL 独立 dnsmasq） |
+| 解析实测 | `www.baidu.com → 110.242.x`（国内 IP）；`www.google.com → 142.251.x`（干净境外 IP，未被污染） |
+
+正确链路（**dnsmasq 是入口，passwall 只注入 conf-dir、不接查询**）：
+
+```
+客户端(DNS=192.168.188.1)
+  → dnsmasq:53
+      ├─ 命中 /tmp/etc/passwall_tmp/dnsmasq_default/001-server.conf 逐域名硬编码：
+      │    国内域名(apple/microsoft/steam CDN…) → smartdns:6053 → 119.29/223.5
+      │    境外域名(google/github/gstatic…)    → dns2tcp:15353 → 8.8.8.8
+      └─ 其余域名（all-servers 并发两路）：
+           ├─ 直连 smartdns:6053 → 国内 DNS
+           └─ chinadns-ng:15354
+                ├─ 国内(chnlist/chnroute 命中) → -c smartdns:6053 → 国内 DNS
+                └─ 国外 → -t dns2tcp:15353 → 8.8.8.8
+```
+
+**结论：现役不能取消 smartdns**——它是 chinadns-ng 国内组的上游、dnsmasq 全局上游、
+以及 001-server.conf 约 20 条硬编码的共同入口，停掉会瘫痪全网 DNS。
+老版 passwall 4.72-2 的 `app.sh` 虽有 ACL 专用独立 dnsmasq（11400+，在 `ENABLED_ACLS`
+循环内），但 `acl_enable=0` 不触发，故现役无自建 dnsmasq 冲突。
+
+### 2. RAX 实测：DNS 重定向 = `dns_redirect`，是 adblock-fast 协同的真正开关
+
+核实来源：现役 RAX `root@192.168.2.1`（OpenWrt 25.12.6）+ N1 钉版
+`passwall 26.12.1-1` 的 `0_default_config` / `app.sh`（commit `7b42a315`）。
+
+| 项 | 默认值 | 现役 RAX |
+|---|---|---|
+| `passwall.@global[0].dns_shunt` | `chinadns-ng` | `chinadns-ng` |
+| `passwall.@global[0].dns_redirect`（LuCI「DNS 重定向」） | `1` | **`0`**（已关闭） |
+| `passwall.@global[0].acl_enable` | `0` | `0` |
+| dnsmasq 进程 | — | 1 个（无独立实例） |
+| adblock-fast | — | `enabled=1`, `dns=dnsmasq.servers`, `force_dns=1` |
+
+`app.sh` 因果（行号 ~1353 / ~1884）：
+
+```sh
+RUN_NEW_DNSMASQ=${DNS_REDIRECT}
+# dns_redirect=1 → 另起独立 dnsmasq:11400（dnsmasq_default 配置），DNS 劫持到它
+#                  该实例不加载 adblock-fast 的 serversfile → 过滤被绕过
+# dns_redirect=0 → 走老逻辑：helper_dnsmasq.lua stretch + add_rule 注入系统 dnsmasq
+#                  查询留在系统 dnsmasq → adblock-fast 过滤列表命中
+DNS_SHUNT=$(config_n_get @global[0] dns_shunt dnsmasq)   # 分流后端，非进程开关
+DNS_REDIRECT=$(config_n_get @global[0] dns_redirect 1)   # 这才是「DNS 重定向」
+```
+
+- adblock-fast **不争 53 端口**：默认 `dns=dnsmasq.servers`，只生成
+  `/var/run/adblock-fast/dnsmasq.servers`（`server=/域名/` 格式）交给系统 dnsmasq 的
+  `serversfile=` 加载；它的 `force_dns=1` 是用**防火墙**把 LAN 侧 53 重定向到本地
+  （规则层，不是端口占用）。
+- 判定过滤是否生效只看一件事：**查询有没有经过加载了 serversfile 的那个系统 dnsmasq**。
+  所以关键是别让 passwall 另起独立 dnsmasq——即 `dns_redirect=0` + `acl_enable=0`。
+- `dns_shunt=chinadns-ng` 与 `dns_redirect=0` **可共存**：RAX 现役即此组合，
+  chinadns-ng 仍在系统 dnsmasq 链里正常分流。
+
+### 3. 新固件的处置与按需安装 adblock-fast
+
+固件已预置（`zz-n1-passwall`，首启自动执行，build.yml 门禁守护）：
+
+```sh
+uci set 'passwall.@global[0].dns_shunt=chinadns-ng'
+uci set 'passwall.@global[0].dns_redirect=0'
+uci set 'passwall.@global[0].acl_enable=0'
+```
+
+用户按需安装 adblock-fast（软件页官方源），装后**无需再改 passwall**：
+
+```sh
+# 1. 软件页安装 luci-app-adblock-fast + adblock-fast（或 apk add）
+# 2. 确认默认 dns 后端是 dnsmasq.servers（生成 dnsmasq 过滤列表，不接管 53）
+uci show adblock-fast | grep -iE 'dns|force_dns'
+#    期望：dns='dnsmasq.servers'；force_dns 视是否与 passwall 的 53 规则打架决定
+# 3. 确认系统 dnsmasq 加载了过滤列表
+grep -i 'serversfile' /var/etc/dnsmasq.conf.cfg* /tmp/dnsmasq.d/* 2>/dev/null
+# 4. 验收：已知广告域名应返回 NXDOMAIN
+nslookup <某广告域名> 127.0.0.1
+```
+
+若与 adblock-fast 的 `force_dns=1` 出现重复 53 重定向（规则层冲突），
+关掉其一即可：passwall 侧已 `dns_redirect=0` 撤掉自己的 53 劫持，
+通常保留 adblock-fast 的 `force_dns=1` 即可；仅在双层重定向告警时设
+`uci set adblock-fast.config.force_dns=0`。
+
 ## 未决 / 后续
 
 - [ ] 首次 CI 构建验证：新 feeds 供料 + Verify 门禁 + app/i18n/四件是否随 defconfig 正确带入

@@ -39,16 +39,25 @@ chmod 600 /root/.ssh/authorized_keys
 
 ## DNS 链
 
+> 2026-12-15 SSH 只读实测已修正下方旧口径。完整链路图、进程参数与判定原则见
+> `docs/n1-proxy-options.md` §DNS 方案定稿。要点：dnsmasq(53) 是唯一入口，
+> passwall 只注入 conf-dir 不接查询；chinadns-ng -l 15354 的国内组 `-c` 指向
+> smartdns:6053（不是并联冗余），境外组 `-t` 指向 dns2tcp:15353 → 8.8.8.8。
+> **现役 smartdns 不能取消**——停掉会瘫痪国内解析。
+
 ```text
-dnsmasq(53)
-  → 127.0.0.1#6053 smartdns
-      → 国内组：119.29.29.29 / 223.5.5.5
-  → passwall 注入 conf-dir：server=127.0.0.1#15354 + all-servers
-  → chinadns-ng 在 127.0.0.1 参与分流
-  → dns2tcp -L 15353
+dnsmasq(53)  ← 唯一入口，仅 1 个进程
+  ├─ 001-server.conf 逐域名硬编码：国内域名→smartdns:6053；境外域名→dns2tcp:15353
+  └─ 其余域名(all-servers 并发)：
+       ├─ 直连 smartdns:6053 → 119.29 / 223.5.5.5（国内组）
+       └─ chinadns-ng:15354
+            ├─ 国内(chnlist/chnroute) → -c smartdns:6053
+            └─ 国外 → -t dns2tcp:15353 → 8.8.8.8
 ```
 
-`filter_aaaa=1`、`rebind_protection=0`。
+`filter_aaaa=1`、`rebind_protection=0`。现役 passwall 4.72-2，`dns_mode=dns2tcp`、
+`chinadns_ng=1`、default_tag=`smart`、`acl_enable=0`（无 ACL 独立 dnsmasq）。
+实测解析：baidu→110.242.x（国内 IP）；google→142.251.x（干净境外 IP）。
 
 ## 代理
 

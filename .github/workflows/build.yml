@@ -220,6 +220,20 @@ jobs:
           done
           echo "OK: geo/核心/容器未烤入（软件页 / App Update 页渠道），负向清单干净"
 
+          # ---- DNS 方案门禁（2026-12-15，现役 RAX 实测因果）----
+          # zz-n1-passwall 必须把 DNS 方案钉成 chinadns-ng + dns_redirect=0。
+          # dns_redirect 默认 1 会另起独立 dnsmasq:11400，绕过 adblock-fast 的 serversfile；
+          # 钉 0 才能让查询留在系统 dnsmasq、与用户按需安装的 adblock-fast 协同。
+          DNS_PRESET='files/etc/uci-defaults/zz-n1-passwall'
+          [ -f "$DNS_PRESET" ] || fail "DNS 预置脚本缺失：$DNS_PRESET"
+          grep -qF "passwall.@global[0].dns_shunt=chinadns-ng" "$DNS_PRESET" \
+            || fail "dns_shunt 未钉 chinadns-ng：$DNS_PRESET"
+          grep -qF "passwall.@global[0].dns_redirect=0" "$DNS_PRESET" \
+            || fail "dns_redirect 未钉 0（adblock-fast 会被独立 dnsmasq 绕过）：$DNS_PRESET"
+          grep -qF "passwall.@global[0].acl_enable=0" "$DNS_PRESET" \
+            || fail "acl_enable 未钉 0（ACL 场景会起独立 dnsmasq）：$DNS_PRESET"
+          echo "OK: DNS 方案 chinadns-ng + dns_redirect=0 + acl_enable=0（adblock-fast 协同就绪）"
+
       - name: Download sources
         working-directory: openwrt
         run: |

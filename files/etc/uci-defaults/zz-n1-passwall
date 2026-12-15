@@ -1,6 +1,8 @@
 #!/bin/sh
-# PassWall 分流规则预置（N1 旁路由）：geo 更新源换 jsdelivr CDN + 每天凌晨 4 点自动更新。
+# PassWall 预置（N1 旁路由）：① geo 更新源换 jsdelivr CDN + 每天凌晨 4 点自动更新；
+# ② DNS 方案定稿 passwall + chinadns-ng，并关掉 DNS 重定向为按需安装 adblock-fast 让路。
 # 2026-12-14 照抄 RAX main 的 zz-rax3000m-passwall（同 apk / 同 passwall feed 版本）。
+# 2026-12-15 增加 DNS 段：依据现役 RAX 实测（详见 docs/n1-proxy-options.md §DNS 方案定稿）。
 #
 # 为什么用 zz- 前缀（而不是并进 99-n1-custom）：
 #   /etc/config/passwall 不在包文件里，首启时由 PassWall 自带的
@@ -23,6 +25,27 @@ uci set 'passwall.@global_rules[0].geosite_url=https://cdn.jsdelivr.net/gh/Loyal
 #（rule.lua：0~7 对应周日~周六 + 每天；循环模式 8 才用 update_interval_mode）
 uci set 'passwall.@global_rules[0].update_week_mode=7'
 uci set 'passwall.@global_rules[0].update_time_mode=4:00'
-logger -t zz-n1-passwall "PassWall geo 更新源已预置（jsdelivr CDN + 每日 4:00）"
+
+# DNS 方案定稿（2026-12-15）：passwall + chinadns-ng，不烤 smartdns（INCLUDE_SmartDNS 钉 off）。
+# 键名与默认来源：passwall 26.12.1-1 的 0_default_config global 段——
+#   dns_shunt  default = chinadns-ng （显式写入，防默认漂移）
+#   dns_redirect default = 1        （这里改 0，关键，见下）
+#   acl_enable default = 0          （显式钉 0，防 ACL 场景独立 dnsmasq）
+#
+# 为什么 dns_redirect 必须为 0（现役 RAX 实测因果，root@192.168.2.1）：
+#   app.sh: RUN_NEW_DNSMASQ=${DNS_REDIRECT}
+#   dns_redirect=1（默认）→ 另起独立 dnsmasq:11400 并劫持 DNS 到它，
+#       该实例只读 passwall 自己的配置，不加载 adblock-fast 的
+#       serversfile（/var/run/adblock-fast/dnsmasq.servers）→ 广告过滤被绕过。
+#   dns_redirect=0 → 走老逻辑（helper_dnsmasq.lua stretch + add_rule 注入系统 dnsmasq），
+#       查询留在系统 dnsmasq，adblock-fast 过滤列表照常命中。
+#   现役 RAX 正是 dns_redirect=0 + 单 dnsmasq + adblock-fast=1 的协同态。
+# 本固件不烤 adblock-fast（用户按需在软件页安装）；此处先把 dns_redirect 钉 0，
+# 用户装上 adblock-fast 即可生效，无需再改 passwall。chinadns-ng 分流不受影响
+# （RAX 实测 dns_redirect=0 时 chinadns-ng 仍在系统 dnsmasq 链里正常分流）。
+uci set 'passwall.@global[0].dns_shunt=chinadns-ng'
+uci set 'passwall.@global[0].dns_redirect=0'
+uci set 'passwall.@global[0].acl_enable=0'
+logger -t zz-n1-passwall "geo 源已预置（jsdelivr + 每日 4:00）；DNS=chinadns-ng，dns_redirect=0（adblock-fast ready）"
 
 exit 0
