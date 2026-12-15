@@ -28,7 +28,7 @@ img.gz → 解压得到 .img
 | 1 | `uname -r` | `6.12.121-flippy-*`（确认注入内核生效，非 rootfs 自带 6.12.112） |
 | 2 | `ls /lib/modules/` | 只有 `6.12.121`，无残留 6.12.112 |
 | 3 | `ip addr` | br-lan = `192.168.188.1/24`，含 eth0；无 WAN、无 DHCP client on eth0 |
-| 4 | `ip route` | default via `192.168.188.254`；两条静态路由 `.199.0/24`、`.177.0/24` |
+| 4 | `ip route` | default via `192.168.188.254`；另有两条额外内网静态路由（脱敏，按实机核对） |
 | 5 | `sysctl net.ipv4.ip_forward` | `1` |
 | 6 | `uci show dhcp.lan` | 启用，池 `.2–.101`，**无 `dhcp_option=3`** |
 | 7 | 客户端实测 | 网关/DNS 均指向 `192.168.188.1` |

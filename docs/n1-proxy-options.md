@@ -107,7 +107,7 @@ RAX 上 sing-box 的死路是 overlay 仅 ~80MiB，87MB 二进制过不了 `api.
 > adblock-fast** 让路。adblock-fast 本身**不烤入**，由用户在软件页自行安装。
 > 实现落在 `files/etc/uci-defaults/zz-n1-passwall`，build.yml 有对应门禁。
 
-### 1. 现役 N1 实测链路（只读核实，root@192.168.188.1）
+### 1. 现役 N1 实测链路（SSH 只读核实，登录地址脱敏）
 
 本节推翻本文上方"现役基线"表里 `dnsmasq → smartdns → conf-dir` 的旧口径，
 以 2026-12-15 SSH 实测为准：
@@ -120,7 +120,7 @@ RAX 上 sing-box 的死路是 overlay 仅 ~80MiB，87MB 二进制过不了 `api.
 | smartdns | `enabled=1`，`port=6053`，仅 119.29 / 223.5.5.5 国内上游 |
 | dnsmasq 进程数 | **1 个**（`/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c`） |
 | ACL | `acl_enable=0`（未起 ACL 独立 dnsmasq） |
-| 解析实测 | `www.baidu.com → 110.242.x`（国内 IP）；`www.google.com → 142.251.x`（干净境外 IP，未被污染） |
+| 解析实测 | 国内域名→国内 IP；境外域名→干净境外 IP（结果 IP 脱敏，未被污染） |
 
 正确链路（**dnsmasq 是入口，passwall 只注入 conf-dir、不接查询**）：
 
@@ -144,7 +144,7 @@ RAX 上 sing-box 的死路是 overlay 仅 ~80MiB，87MB 二进制过不了 `api.
 
 ### 2. RAX 实测：DNS 重定向 = `dns_redirect`，是 adblock-fast 协同的真正开关
 
-核实来源：现役 RAX `root@192.168.2.1`（OpenWrt 25.12.6）+ N1 钉版
+核实来源：现役 RAX SSH 只读实测（登录地址脱敏，OpenWrt 25.12.6）+ N1 钉版
 `passwall 26.12.1-1` 的 `0_default_config` / `app.sh`（commit `7b42a315`）。
 
 | 项 | 默认值 | 现役 RAX |

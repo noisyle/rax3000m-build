@@ -170,7 +170,7 @@ CONFIG_PACKAGE_ca-certificates=y
 3. `ip_forward=1`；firewall LAN → LAN forward ACCEPT（OpenWrt 默认只放 LAN→WAN，这是现役旁路由关键）。
 4. `dhcp.lan`：启用，地址池 `192.168.188.2–101`，12h；**不写 `dhcp_option=3`**，下发网关 = N1 自身。
 5. DNS：dnsmasq 监听 53；**注入兜底上游 `192.168.188.254` + `noresolv=1`**。原因（run #30 rootfs 实证）：单口旁路由无 WAN，dnsmasq 的 `resolvfile=/tmp/resolv.conf.d/resolv.conf.auto` 由 netifd 从「带 DHCP/DNS 的接口」填充，lan 是 static → 该文件恒空 → 不写这两行则客户端拿到 N1 作 DNS 却**全域名解析失败**（连国内域名都不行）。Layer 1 定稿后由 PassWall 接管 conf-dir 分流，`zz-n1-passwall` 预置 geo 更新，不改这一处兜底上游。
-6. 默认路由：`192.168.188.254` 写入 `/etc/config/network` 的 route 段；沿用现役两条静态路由（`.199.0/24`、`.177.0/24`）。
+6. 默认路由：`192.168.188.254` 写入 `/etc/config/network` 的 route 段；沿用现役两条额外内网静态路由（脱敏，网段与下一跳按实机填）。
 7. apk 源切清华镜像（`/etc/apk/repositories.d/distfeeds.list`）。
 8. 时区 `Asia/Shanghai`，chrony 多源 + iburst。
 9. `files/etc/config/amlogic`：预置 `amlogic_write_bootloader=0`（两步法：先不写，起不来再写；上游默认亦为 0）、`shared_fstype=btrfs`、`kernel_tags=kernel_flippy/kernel_branch=6.12`，并把 `firmware_repo` 指到本仓库、tag 关键字设为永不命中（在线升级刻意关闭）。

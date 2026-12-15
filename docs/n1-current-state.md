@@ -1,6 +1,6 @@
 # N1 现役状态只读调研（2026-12-11）
 
-> 来源：`root@192.168.188.1` SSH 只读采集（公钥认证修复后），未改任何配置。
+> 来源：`root@<N1>` SSH 只读采集（公钥认证修复后），未改任何配置。地址脱敏。
 > 用途：作为 `n1-s905d-minimal` 新固件的迁移对照基线，而非配置导入源。
 > 现役固件与自编译产物的关系：**另起炉灶替换**（lean/opkg → 官方主线/apk，内核 5.15 → 6.12），不是增量升级。
 
@@ -33,7 +33,7 @@ chmod 600 /root/.ssh/authorized_keys
 | ip_forward | `1` |
 | DHCP | N1 dnsmasq 发 `.2–.101/24`，12h；**未配 `dhcp_option=3`** → 下发网关 = N1 自身 |
 | 客户端实测 | 网关与 DNS 均指向 `192.168.188.1` |
-| 静态路由 | `192.168.199.0/24 via .199`、`192.168.177.0/24 via .177` |
+| 静态路由 | 两条额外内网段静态路由（脱敏，下一跳按实机核对） |
 | 其他接口 | `docker0=172.31.0.1/24`、VPN（utun/ipsec） |
 | 物理口 | 单 eth0，无 WAN 口、不跑 NAT |
 
@@ -57,7 +57,7 @@ dnsmasq(53)  ← 唯一入口，仅 1 个进程
 
 `filter_aaaa=1`、`rebind_protection=0`。现役 passwall 4.72-2，`dns_mode=dns2tcp`、
 `chinadns_ng=1`、default_tag=`smart`、`acl_enable=0`（无 ACL 独立 dnsmasq）。
-实测解析：baidu→110.242.x（国内 IP）；google→142.251.x（干净境外 IP）。
+实测解析（结果 IP 脱敏）：国内域名→国内 IP；境外域名→干净境外 IP（未被污染）。
 
 ## 代理
 

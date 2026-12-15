@@ -32,7 +32,7 @@ uci set 'passwall.@global_rules[0].update_time_mode=4:00'
 #   dns_redirect default = 1        （这里改 0，关键，见下）
 #   acl_enable default = 0          （显式钉 0，防 ACL 场景独立 dnsmasq）
 #
-# 为什么 dns_redirect 必须为 0（现役 RAX 实测因果，root@192.168.2.1）：
+# 为什么 dns_redirect 必须为 0（现役 RAX SSH 实测因果，登录地址脱敏）：
 #   app.sh: RUN_NEW_DNSMASQ=${DNS_REDIRECT}
 #   dns_redirect=1（默认）→ 另起独立 dnsmasq:11400 并劫持 DNS 到它，
 #       该实例只读 passwall 自己的配置，不加载 adblock-fast 的
