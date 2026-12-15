@@ -318,7 +318,8 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 独立 tag，不覆盖 main 的 rax3000m-nand-latest；滚动覆盖，--latest=false
+      # 独立 tag，不覆盖 main 的 rax3000m-nand-latest（其 r34 release 已删，tag 仅作
+      # 引入闭源驱动前最后开源版本的历史里程碑）；滚动覆盖，--latest=false
       # 避免与 K2P release 抢夺全仓库唯一 Latest 徽章。
       - name: Release kit
         env:
@@ -331,7 +332,7 @@ jobs:
           BODY=$(printf '%s\n%s\n%s\n%s' \
             "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：rax3000m-nand-mtk｜MTK 闭源源码基座@${SOURCE_SHA:0:12}（内核 6.12.121 + 驱动 7673）**" \
             "**构建：$(date -u '+%Y-%m-%d %H:%M') UTC · run #${GITHUB_RUN_NUMBER} · 构建仓库 commit ${GITHUB_SHA:0:7}**" \
-            "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与 main 的 rax3000m-nand-latest 互不覆盖；基座是官方 OpenWrt fork，非其他发行版体系。" \
+            "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与 main 的 rax3000m-nand-latest 互不覆盖（后者 r34 release 已删，tag 仅作引入闭源驱动前最后开源版本的历史里程碑）；基座是官方 OpenWrt fork，非其他发行版体系。" \
             "⚠️ 仅适用 RAX3000M NAND/DDR4；无预置引导件，沿用现役 preloader + fip-fit。sha256 见 kit-sha256sums.txt。运行期禁止 apk add kmod-*（官方源 kmod 为 .112，本固件内核 .121）。")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" flash-nand-kit/* --clobber

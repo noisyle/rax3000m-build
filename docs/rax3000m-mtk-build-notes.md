@@ -410,3 +410,17 @@ r36 刷机当天即完成二级路由→主路由切换（用户手动 LuCI 操�
 - mtk 分支保留至试运行观察期结束（D-j 收尾时再删）。此后现役线 =
   main（RAX）+ `k2p-a2-minimal`（K2P）；构建身份核对以 merge 后的 main
   提交为准。
+
+### 12.6 旧分支与 r34 release 清理（2026-12-15）
+
+- `rax3000m-nand-mtk` 分支已删除（远端 + 本地）：合并后其内容 100% 在 main
+  （`rev-list main..mtk = 0`），main 的 build.yml 已是同一套闭源栈构建配置，
+  r43 即从 main 构建成功（release 标注 commit `9bb0e53` = main tip）。
+- 开源栈旧 release `rax3000m-nand-latest`（r34 / commit `756107d`）已删除。
+  **其 git tag 刻意保留**，作为 main 引入闭源驱动前最后一个开源版本的历史
+  里程碑；该 tag 现无 release 资产，勿再从它找现成下载件。
+- 引导件（ddr4 preloader + 官方链 fip）在删除前已本地留底；现役机的引导
+  继续沿用 `uboot.yml` artifact / kit 归档中的 preloader + fip-fit，闭源 kit
+  不含引导件、不与 main 的 kit 混刷（见 `.github/closed-driver-kit-README.md`）。
+- 前文 §60 / §91 / §228 的「不覆盖 `rax3000m-nand-latest`」是当时的 tag 命名
+  设计陈述，tag 仍然存在，语义不变；r34 release 的删除状态以本节为准。

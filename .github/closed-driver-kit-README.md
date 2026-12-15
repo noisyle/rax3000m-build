@@ -17,12 +17,12 @@
 
 - **不含 preloader / fip。** 闭源码树的 `filogic.mk` 删除了 main 中 `cmcc_rax3000m`
   的 `nand-ddr4-*` ARTIFACT 定义。引导继续使用现役 ddr4 preloader + fip-fit
-  （可从 main 的 `rax3000m-nand-latest` 或 `uboot.yml` 产物取用），不要把本 kit
-  与 main 的 kit 混刷。
+  （从本仓库 `uboot.yml` 的 artifact 取用），不要把本 kit 与 main 的 kit 混刷。
 - **闭源驱动栈**：`mt_wifi` / `conninfra` / `warp` / HNAT + `mtwifi-cfg-ucode`；
   镜像中不含 `kmod-mt7915e`，两者互斥。
 - **Release tag 独立**：`rax3000m-nand-mtk-latest`，不覆盖 main 的
-  `rax3000m-nand-latest`。
+  `rax3000m-nand-latest`（后者 r34 的 release 已删除，tag 保留为 main 引入闭源
+  驱动前最后一个开源版本的历史里程碑，勿再从该 tag 找现成下载件）。
 
 ## 使用注意
 
