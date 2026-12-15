@@ -250,7 +250,7 @@ jobs:
           TITLE="K2P A2 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           BODY=$(printf '%s\n%s\n%s' \
             "**设备：K2P A2（MT7621）｜分支：k2p-a2-minimal｜基座 OpenWrt v25.12.6**" \
-            "**构建：$(date -u +%Y-%m-%d %H:%M) UTC · run #${GITHUB_RUN_NUMBER} · commit ${GITHUB_SHA:0:7}**" \
+            "**构建：$(date -u '+%Y-%m-%d %H:%M') UTC · run #${GITHUB_RUN_NUMBER} · commit ${GITHUB_SHA:0:7}**" \
             "⚠️ 本 release 仅适用于 Phicomm K2P A2。RAX3000M 用户请用 rax3000m-nand-latest。sha256 见 kit-sha256sums.txt；sysupgrade.bin 硬顶 15744KiB（OpBoot 写入上限）；旧版构建可在 Actions artifact 保留期内（90 天）回溯。")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" k2p-a2-minimal-kit/* --clobber
