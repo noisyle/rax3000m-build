@@ -330,7 +330,7 @@ jobs:
           TITLE="RAX3000M NAND · MTK 闭源驱动栈 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           BODY=$(printf '%s\n%s\n%s\n%s' \
             "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：rax3000m-nand-mtk｜MTK 闭源源码基座@${SOURCE_SHA:0:12}（内核 6.12.121 + 驱动 7673）**" \
-            "**构建：$(date -u +%Y-%m-%d %H:%M) UTC · run #${GITHUB_RUN_NUMBER} · 构建仓库 commit ${GITHUB_SHA:0:7}**" \
+            "**构建：$(date -u '+%Y-%m-%d %H:%M') UTC · run #${GITHUB_RUN_NUMBER} · 构建仓库 commit ${GITHUB_SHA:0:7}**" \
             "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与 main 的 rax3000m-nand-latest 互不覆盖；基座是官方 OpenWrt fork，非其他发行版体系。" \
             "⚠️ 仅适用 RAX3000M NAND/DDR4；无预置引导件，沿用现役 preloader + fip-fit。sha256 见 kit-sha256sums.txt。运行期禁止 apk add kmod-*（官方源 kmod 为 .112，本固件内核 .121）。")
           if gh release view "$TAG" >/dev/null 2>&1; then
