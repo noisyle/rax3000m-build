@@ -1,4 +1,4 @@
-本 kit 为 OpenWrt v25.12.6 自构建产物，对应 K2P A2（ramips/mt7621，phicomm_k2p），
+本 kit 为 OpenWrt v25.12.7 自构建产物，对应 K2P A2（ramips/mt7621，phicomm_k2p），
 采用 breed/OpBoot 公版布局（firmware@0x50000）。构建管线：`noisyle/rax3000m-build`（k2p-a2-minimal 分支）。
 
 ## 文件清单与用途
@@ -20,4 +20,4 @@
 | `manifest` / `sha256sums` / `config.buildinfo` / `feeds.buildinfo` | OpenWrt 构建原生溯源件：`sha256sums` 覆盖 bin/targets 全量，`feeds.buildinfo` 记录实际使用的 feed commit |
 | `kit-sha256sums.txt` | 本 kit 文件指纹（GNU sha256sum 格式，kit 目录内 `sha256sum -c` 校验） |
 
-构建参数：OpenWrt v25.12.6 + 仓库根 `.config` + `files/` overlay + 源码树 DTS 覆盖（commit / run 号见标题行）。
+构建参数：OpenWrt v25.12.7 + 仓库根 `.config` + `files/` overlay + 源码树 DTS 覆盖（commit / run 号见标题行）。

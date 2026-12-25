@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 依赖清单依据 openwrt v25.12.6 官方 README（binutils bzip2 diff find flex
+      # 依赖清单依据 openwrt v25.12.7 官方 README（binutils bzip2 diff find flex
       # gawk gcc getopt grep install libc-dev libz-dev make4.1+ perl python3.7+
       # rsync subversion unzip which），runner 预装项省略，补齐编译常用项。
       # 注意：不含 python3-distutils（Python 3.12/Ubuntu 24.04 已移除，25.12 不需要）。
@@ -52,7 +52,9 @@ jobs:
           [ "$ok" = 1 ] || { echo '::error::apt-get install 三次失败，放弃'; exit 1; }
 
       - name: Clone OpenWrt source
-        run: git clone --depth 1 -b v25.12.6 https://github.com/openwrt/openwrt openwrt
+        # v25.12.7（2026-12-21）：uhttpd /ubus 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8）
+        # 等一批安全修复随该服务版本发布——基座从 v25.12.6 升到 v25.12.7（内核 6.12.112→6.12.122）。
+        run: git clone --depth 1 -b v25.12.7 https://github.com/openwrt/openwrt openwrt
 
       # 仅官方 feed（无 PassWall / OpenClash 等第三方源）；用户级软件三组
       #（.config 内勾选）全部来自官方 feed。
@@ -202,7 +204,7 @@ jobs:
 
           # README = 仓库内模板 + 构建信息头（模板可 review，workflow 不写长 heredoc）
           {
-            echo "# K2P A2 minimal kit —— run ${GITHUB_RUN_NUMBER}（OpenWrt v25.12.6，commit ${GITHUB_SHA:0:7}，$(date -u +%Y-%m-%d)）"
+            echo "# K2P A2 minimal kit —— run ${GITHUB_RUN_NUMBER}（OpenWrt v25.12.7，commit ${GITHUB_SHA:0:7}，$(date -u +%Y-%m-%d)）"
             echo
             cat .github/k2p-kit-README.md
           } > "$KIT/README.md"
@@ -249,7 +251,7 @@ jobs:
           STAMP="$(date -u +%Y%m%d-%H%M)"
           TITLE="K2P A2 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           BODY=$(printf '%s\n%s\n%s' \
-            "**设备：K2P A2（MT7621）｜分支：k2p-a2-minimal｜基座 OpenWrt v25.12.6**" \
+            "**设备：K2P A2（MT7621）｜分支：k2p-a2-minimal｜基座 OpenWrt v25.12.7**" \
             "**构建：$(date -u '+%Y-%m-%d %H:%M') UTC · run #${GITHUB_RUN_NUMBER} · commit ${GITHUB_SHA:0:7}**" \
             "⚠️ 本 release 仅适用于 Phicomm K2P A2。RAX3000M 用户请用 rax3000m-nand-mtk-latest（MTK 闭源驱动栈；旧开源栈 r34 的 rax3000m-nand-latest release 已删，仅留 tag 作历史里程碑）。sha256 见 kit-sha256sums.txt；sysupgrade.bin 硬顶 15744KiB（OpBoot 写入上限）；旧版构建可在 Actions artifact 保留期内（90 天）回溯。")
           if gh release view "$TAG" >/dev/null 2>&1; then
