@@ -12,26 +12,39 @@ run-name: "Build ${{ github.ref_name }} · run #${{ github.run_number }}"
 #   - 故本工作流是两段式：① 官方源码编 rootfs → ② 打包器注入 flippy 内核 + 板型适配
 #     打成 s905d 的 img.gz。RAX/K2P 是官方 target 一步到位，不需要打包器。
 #
-# 基座三元组（全钉版，可复现；工程纪律对齐 RAX main）：
-#   rootfs  : openwrt/openwrt tag v25.12.6（记 git rev-parse HEAD）
-#   内核    : ophub/kernel kernel_flippy 6.12.121.tar.gz（-k 6.12.121 -u flippy -a false）
-#   打包器  : ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
+# 基座四元组（全钉版，可复现；工程纪律对齐 RAX main）：
+#   rootfs  : openwrt/openwrt tag v25.12.7（记 git rev-parse HEAD）
+#   内核    : ophub/kernel kernel_flippy 6.12.122.tar.gz（-k 6.12.122 -u flippy -a false）
+#   打包器  : ophub/amlogic-s9xxx-openwrt@54b803834d7648a971aacfc16ecb34c6f5c0ba09
+#   宝盒    : ophub/luci-app-amlogic@27eb5fe5…（26.12.2401，JS 变体）
+#
+# 2026-12-25 四源同步升级（N1 固件此前从未实机刷入验证，故四源一次到位、同一轮验证）：
+#   - rootfs v25.12.6 → v25.12.7：uhttpd /ubus 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，
+#     CVSS 9.8）修复 commit 93b05e0b 随 25.12.7 发布（2026-12-21），同批含 dnsmasq /
+#     odhcpd / busybox / hostapd / procd / dropbear / libubox / ucode / mbedtls 等；
+#   - 内核 6.12.121 → 6.12.122：25.12.7 的 armsr generic 内核同为 6.12.122，
+#     两段式打包的「rootfs 自带模块 vs 注入模块」从跨点版本变同点版本；
+#   - 打包器 57230c29 → 54b80383：10 个 commit 全是 imagebuilder / rk3588 / 模块目录
+#     检查的健壮性修正，无 amlogic s905d 路径改动，action.yml 输入面逐字未变；
+#   - 宝盒 26.11.2801 → 26.12.2401（PKG_RELEASE=2 = JS 变体不变）。
 #
 # 关键源码级事实（已核实，改参数前先复核）：
 #   - packer action.yml：openwrt_path 接受单文件路径；产物落在 $PACKAGED_OUTPUTPATH，
-#     文件名 openwrt_amlogic_s905d_k6.12.121_YYYY.MM.DD.img.gz（**无 _official_ 段**，
-#     run #30 实证；勿照抄 ophub 文档示例名）；
+#     文件名 openwrt_amlogic_s905d_k6.12.122_YYYY.MM.DD.img.gz（**无 _official_ 段**，
+#     run #30 实证（当时为 k6.12.121）；勿照抄 ophub 文档示例名）；
 #   - action 用 `cp -vf ${openwrt_path} -t openwrt-armsr/` 拷贝，remake 侧再
 #     `ls openwrt-armsr/*rootfs.tar.gz | head -n 1` 取第一份 → 传 glob 若匹配多份，
 #     会按字典序被选中（generic-targz 排在前面），故先归一化为单一文件再传入。
 #   - remake 脚本：-u 去 kernel_ 前缀（flippy 有效）、-s boot/root（384/2048 有效）、
 #     -k 必须与 -a false 同给，否则 auto_kernel=true 浮到最新版；
-#   - 打包器先删 rootfs 自带 /lib/modules/* 再注入内核包模块 → 6.12.112 模块不会残留；
+#   - 打包器先删 rootfs 自带 /lib/modules/* 再注入内核包模块 → rootfs 自带模块不会残留
+#     （25.12.7 起 rootfs 自带内核与 flippy 同为 6.12.122，目录同名，故「先删」是唯一
+#      保证不混入 rootfs 模块的机制，不能依赖版本号不同来区分）；
 #   - armsr 单 DEVICE（TARGET_DEVICES += generic），无需 TARGET_MULTI_PROFILE；
 #   - v25.12 起 armsr/armv8 产出两份 targz（24.10 只有第一份）：
 #       openwrt-armsr-armv8-generic-rootfs.tar.gz         ← 经典版，喂 packer 用这份
 #       openwrt-armsr-armv8-generic-targz-rootfs.tar.gz   ← 25.12 新增的设备级版
-#     **本地编译的产物名不含版本段**（官方发布版带 25.12.6，本地未传 VERSION_NUMBER；
+#     **本地编译的产物名不含版本段**（官方发布版带 25.12.7，本地未传 VERSION_NUMBER；
 #     run #28/#29 实证），故一律用 glob 后按后缀筛选，绝不硬编码文件名。
 #
 # 纪律：只上传 artifact（90 天），不建 Release、不公开分发、不烤在线升级器。
@@ -46,12 +59,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OPENWRT_TAG: v25.12.6
-  PACKER_REF: 57230c295951abe0f0cf93e1c9df08e392f6346a
+  OPENWRT_TAG: v25.12.7
+  PACKER_REF: 54b803834d7648a971aacfc16ecb34c6f5c0ba09
   # 晶晨宝盒（eMMC 安装入口）：官方 feed 无此包，按 commit 钉版克隆。
-  # 26.11.2801 (PKG_RELEASE=2 = JS 变体，匹配 25.12 的 JS LuCI)。
-  AMLOGIC_REF: 006da042e401d381f793f48c4db0fbf3db7106ab
-  KERNEL_VER: 6.12.121
+  # 26.12.2401 (PKG_RELEASE=2 = JS 变体，匹配 25.12 的 JS LuCI)。
+  AMLOGIC_REF: 27eb5fe501e1607b7725aa6ffe38fb9597a92b1f
+  KERNEL_VER: 6.12.122
   BOARD: s905d
   LAN_IP: 192.168.188.1
   ROOTFS_PARTSIZE: 384/2048
@@ -173,6 +186,20 @@ jobs:
             || fail "设备符号丢失：CONFIG_TARGET_armsr_armv8_DEVICE_generic（回退默认机型会产错 rootfs）"
           grep -q '^CONFIG_TARGET_ROOTFS_TARGZ=y' .config || fail "rootfs.tar.gz 未开启"
           grep -q '^CONFIG_USE_APK=y' .config || fail "USE_APK 未生效"
+
+          # ---- 基座供应链锚（2026-12-25，口径对齐 RAX main / K2P）----
+          # rootfs 由本 job 现场编译，所以直接断言源码树：基座一旦被回退到旧 tag，
+          # 这里 1 分钟内红灯，而不是等实机才发现漏洞版 uhttpd 又回来了。
+          #   uhttpd：/ubus 未认证堆破坏 → root RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8），
+          #   修复 commit 93b05e0b 随 OpenWrt 25.12.7（2026-12-21）发布。
+          grep -q '^PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d$' \
+            package/network/services/uhttpd/Makefile \
+            || fail "uhttpd 不是 25.12.7 的修复版（期望 PKG_SOURCE_VERSION 93b05e0b）——基座 tag 被回退？"
+          #   内核：armsr generic 的 6.12 点版本必须等于注入的 flippy 点版本
+          #   （25.12.7 起两者同为 6.12.122；跨点会让 rootfs 自带模块与注入模块错位）
+          grep -q '^LINUX_VERSION-6.12 = .122$' target/linux/generic/kernel-6.12 \
+            || fail "rootfs 源码树内核点版本不是 .122（与 KERNEL_VER=6.12.122 不对齐）——基座 tag 被回退？"
+          echo "OK: 基座锚通过（uhttpd 93b05e0b + 内核 .122）"
           for p in luci dnsmasq-full chrony luci-app-chrony kmod-tcp-bbr zoneinfo-asia \
                    luci-app-amlogic luci-i18n-amlogic-zh-cn; do
             grep -q "^CONFIG_PACKAGE_${p}=y" .config || fail "Layer 0 包丢失：CONFIG_PACKAGE_${p}"
@@ -249,7 +276,7 @@ jobs:
           # v25.12 起同目录产出两份 rootfs（24.10 只有前一份）：
           #   openwrt-armsr-armv8-generic-rootfs.tar.gz         ← 经典 targz，喂 packer 用这份
           #   openwrt-armsr-armv8-generic-targz-rootfs.tar.gz   ← 25.12 新增的设备级 targz
-          # 注意产物名**不含版本段**（本地编译未传 VERSION_NUMBER，官方发布版才带 25.12.6），
+          # 注意产物名**不含版本段**（本地编译未传 VERSION_NUMBER，官方发布版才带 25.12.7），
           # 故不能硬编码含版本的文件名，改用「排除 -targz- 后恰好一份」筛选。
           shopt -s nullglob
           ALL=( bin/targets/armsr/armv8/*rootfs.tar.gz )
@@ -277,13 +304,13 @@ jobs:
 
       # ---------- ④ ophub 打包器注入 flippy 内核 ----------
       - name: Package N1 image (pinned packer + pinned kernel)
-        uses: ophub/amlogic-s9xxx-openwrt@57230c295951abe0f0cf93e1c9df08e392f6346a
+        uses: ophub/amlogic-s9xxx-openwrt@54b803834d7648a971aacfc16ecb34c6f5c0ba09
         with:
           openwrt_path: packer-input/rootfs.tar.gz
           openwrt_board: s905d
           kernel_repo: ophub/kernel
           kernel_usage: flippy
-          openwrt_kernel: 6.12.121
+          openwrt_kernel: ${{ env.KERNEL_VER }}
           auto_kernel: false
           openwrt_ip: 192.168.188.1
           openwrt_size: 384/2048
@@ -299,8 +326,9 @@ jobs:
             || { ls -lah "$PACKAGED_OUTPUTPATH"; fail "img.gz 数量=${#IMG[@]} 或为空"; }
           gzip -t "${IMG[0]}" || fail "img.gz gzip 校验失败"
           IMG_NAME=$(basename "${IMG[0]}")
+          [ -n "${KERNEL_VER:-}" ] || fail "KERNEL_VER 未设置：镜像名断言会退化成匹配单个 k"
           echo "$IMG_NAME" | grep -q 's905d' || fail "镜像名不含 s905d：$IMG_NAME"
-          echo "$IMG_NAME" | grep -q 'k6.12.121' || fail "镜像名内核版本不是 6.12.121：$IMG_NAME（检查 auto_kernel 是否误浮）"
+          echo "$IMG_NAME" | grep -q "k${KERNEL_VER}" || fail "镜像名内核版本不是 ${KERNEL_VER}：$IMG_NAME（检查 auto_kernel 是否误浮，或 openwrt_kernel 与 KERNEL_VER 不一致）"
           echo "IMG_PATH=${IMG[0]}" >> "$GITHUB_ENV"
           echo "IMG_NAME=$IMG_NAME" >> "$GITHUB_ENV"
           echo "IMG_SHA256=$(sha256sum "${IMG[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
@@ -334,7 +362,7 @@ jobs:
             || { ls -1 "$OUT"/*rootfs.tar.gz 2>/dev/null; echo "::error::rootfs 原料缺失或为空：$ROOTFS"; exit 1; }
           cp "$ROOTFS" "$KIT/$(basename "$ROOTFS")"
 
-          # 溯源件：manifest 用 glob 归一化（v25.12.6 产物名 openwrt-25.12.6-armsr-armv8.manifest）
+          # 溯源件：manifest 用 glob 归一化（v25.12.7 产物名 openwrt-25.12.7-armsr-armv8.manifest）
           MANIFESTS=( "$OUT"/*.manifest )
           [ "${#MANIFESTS[@]}" -eq 1 ] && [ -f "${MANIFESTS[0]}" ] \
             || { echo "::error::溯源件 *.manifest 数量=${#MANIFESTS[@]}（应为 1）"; ls -lah "$OUT"; exit 1; }
@@ -359,9 +387,11 @@ jobs:
             echo "rootfs_file=${ROOTFS_NAME}（目标级 rootfs，非设备级 *-targz-rootfs.tar.gz）"
             echo "target=armsr/armv8/generic"
             echo "kernel_release=ophub/kernel kernel_flippy"
-            echo "kernel_version=${KERNEL_VER} (injected by packer; rootfs built against 6.12.112)"
+            echo "kernel_version=${KERNEL_VER}（打包器注入；25.12.7 的 armsr generic 内核同为 ${KERNEL_VER}，rootfs 自带模块已被清空）"
+            echo "uhttpd=$(awk -F':=' '/^PKG_SOURCE_DATE:/{d=$2} /^PKG_SOURCE_VERSION:/{s=$2} /^PKG_RELEASE:/{r=$2} END{printf "%s~%s-r%s", d, substr(s,1,8), r}' openwrt/package/network/services/uhttpd/Makefile | tr '-' '.')（/ubus RCE 修复版，GHSA-788h-w5m4-j5xv；期望 2026.11.05~93b05e0b-r3）"
             echo "packer=ophub/amlogic-s9xxx-openwrt"
             echo "packer_commit=${PACKER_REF}"
+            echo "amlogic_plugin=${AMLOGIC_VER} @ ${AMLOGIC_REF}"
             echo "packer_args=board=${BOARD} size=${ROOTFS_PARTSIZE} ip=${LAN_IP} auto_kernel=false builder=${BUILDER}"
             echo "actions=actions/checkout@v4, actions/upload-artifact@v4"
             echo "image_name=${IMG_NAME}"
