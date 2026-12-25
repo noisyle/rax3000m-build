@@ -11,7 +11,7 @@
 
 ### 1. 驱动层不需要改代码（容易被误解的一层）
 
-N1 的内核模块是 `ophub` 打包器**整包注入** flippy 6.12.121 的 `modules-*.tar.gz`
+N1 的内核模块是 `ophub` 打包器**整包注入** flippy 6.12.122 的 `modules-*.tar.gz`
 （先删 rootfs 自带 `/lib/modules/*` 再灌），3514 个 `.ko` 全部进镜像——无线 brcmfmac、
 37 种 USB 网卡驱动、nft 转发族、VFD 全都在盘上。`.config` 里的 `CONFIG_PACKAGE_kmod-*`
 选什么对最终驱动集合**没有影响**。因此：
@@ -144,7 +144,7 @@ RAX 上 sing-box 的死路是 overlay 仅 ~80MiB，87MB 二进制过不了 `api.
 
 ### 2. RAX 实测：DNS 重定向 = `dns_redirect`，是 adblock-fast 协同的真正开关
 
-核实来源：现役 RAX SSH 只读实测（登录地址脱敏，OpenWrt 25.12.6）+ N1 钉版
+核实来源：现役 RAX SSH 只读实测（登录地址脱敏，实测当时 OpenWrt 25.12.6）+ N1 钉版
 `passwall 26.12.1-1` 的 `0_default_config` / `app.sh`（commit `7b42a315`）。
 
 | 项 | 默认值 | 现役 RAX |

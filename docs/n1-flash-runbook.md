@@ -25,8 +25,8 @@ img.gz → 解压得到 .img
 
 | # | 检查 | 期望 |
 |---|---|---|
-| 1 | `uname -r` | `6.12.121-flippy-*`（确认注入内核生效，非 rootfs 自带 6.12.112） |
-| 2 | `ls /lib/modules/` | 只有 `6.12.121`，无残留 6.12.112 |
+| 1 | `uname -r` | `6.12.122-flippy-*`（确认注入内核生效；25.12.7 起 rootfs 自带也是 6.12.122，故靠 `-flippy` 后缀区分） |
+| 2 | `ls /lib/modules/` | 只有 `6.12.122`，目录名与 `uname -r` 一致；`vermagic` 应带 `-flippy` |
 | 3 | `ip addr` | br-lan = `192.168.188.1/24`，含 eth0；无 WAN、无 DHCP client on eth0 |
 | 4 | `ip route` | default via `192.168.188.254`；另有两条额外内网静态路由（脱敏，按实机核对） |
 | 5 | `sysctl net.ipv4.ip_forward` | `1` |
@@ -77,14 +77,14 @@ openwrt-ddbr 全盘备份 → 确认备份文件可读
 |---|---|
 | U 盘启动失败 | 拔 U 盘，现役 eMMC 未动，直接恢复 |
 | eMMC 安装后异常 | openwrt-ddbr 备份恢复；必要时 TTL 串口介入 |
-| 内核 6.12.121 专属异常（eMMC / USB / 网卡） | 只改 `openwrt_kernel: 6.12.120`（或 119），**rootfs 不重编**，重新打包验证 |
+| 内核 6.12.122 专属异常（eMMC / USB / 网卡） | 改 `KERNEL_VER: 6.12.121`（镜像名断言与 packer 参数同源，一处改完），**rootfs 不重编**，重新打包验证 |
 | 配置迁移遗漏 | 按 `n1-current-state.md` 清单逐项补；不整文件导入现役配置 |
 
 ## 阶段四：运行期纪律（eMMC 装完之后）
 
 **禁止 `apk add kmod-*`。** 依据（详见 `n1-project-comparison.md` §9.2）：
 
-- 镜像 apk 数据库里的 kernel 是 `6.12.112~352671a9…`，实际运行的是 `6.12.121-flippy-95+o`；官方源的 kmod 按另一套 hash 分目录，依赖求解必失败。
+- 镜像 apk 数据库里的 kernel 是 `6.12.122~<hash>`，实际运行的是 `6.12.122-flippy-<n>+o`——版本号相同但 hash/vermagic 不同，官方源的 kmod 依赖求解仍会失败（`n1-project-comparison.md` §9.2.1）。
 - 即使强塞，flippy 内核的 vermagic 与官方 ko 不符，`insmod` 会 `invalid module format`。
 - packit 已 `rm -rf ./lib/modules/*` 再注入 flippy 全量模块（2971 个 `.ko`），常用能力基本齐备。
 

@@ -51,19 +51,20 @@
 
 | 候选 | 评估 | 结论 |
 |---|---|---|
-| **OpenWrt 官方 v25.12.6 `armsr/armv8`** | 与 RAX `main` 同源（tag、apk、manifest、Verify、体积闸可直接迁移）；官方 25.12 armsr 默认内核 6.12，与 flippy 6.12 同代；不引入 fork 漂移面 | ✅ **首选** |
+| **OpenWrt 官方 v25.12.7 `armsr/armv8`** | 与 RAX `main` 同源（tag、apk、manifest、Verify、体积闸可直接迁移）；官方 25.12 armsr 默认内核 6.12，与 flippy 6.12 同代；不引入 fork 漂移面 | ✅ **首选**（2026-12-25 由 v25.12.6 升到此版） |
 | ImmortalWrt 25.12 钉 tag | 更接近 nantayo，本地化包多，`diy.sh` 可借；但 25.12 起转 apk、仍为 fork，若跟分支即违背可复现 | ⏸ 备选（功能丰富路线时） |
 | Lean / coolsnowwolf + flippy 生态 | 与现役 N1 同生态、配置迁移省；但 master/feeds 不钉版、溯源件被删、opkg 旧线 | ❌ 仅借经验细节 |
 | 现役 flippy R24.01.26 快照 | 2024-01 二进制，内核 5.15.148-flippy-87+o，无源码坐标 | ❌ 仅作回滚基线/配置对照 |
 
-## 四、基座三元组（最终选择）
+## 四、基座四元组（最终选择）
 
 ```text
-rootfs:   openwrt/openwrt  v25.12.6  tag
+rootfs:   openwrt/openwrt  v25.12.7  tag
 target:   armsr / armv8 / generic
 images:   tar.gz only
-kernel:   ophub/kernel flippy 6.12.121（固定，auto_kernel=false）
-packer:   ophub/amlogic-s9xxx-openwrt @57230c29（不用 @main）
+kernel:   ophub/kernel flippy 6.12.122（固定，auto_kernel=false）
+packer:   ophub/amlogic-s9xxx-openwrt @54b80383（不用 @main）
+amlogic:  ophub/luci-app-amlogic @27eb5fe5（26.12.2401）
 board:    s905d
 role:     旁路由，沿用单 eth0 现状
 ```
@@ -75,7 +76,7 @@ role:     旁路由，沿用单 eth0 现状
 | 来源 | 借鉴项 | 必须加上的本项目纪律 |
 |---|---|---|
 | nantayo | 第三方包替换组织、`files/` overlay、旁路由轻量包集 | commit 钉版 + 断言 |
-| Cloud-N1 | clone/feeds 重试、内核版本解析后固定、依赖冲突显式处理、构建记录保留策略 | 三元组全钉、溯源件全留、镜像 sha256 + 内核版本 + packer commit 写进 kit README、Verify、隐性依赖审计、U 盘先行 runbook |
+| Cloud-N1 | clone/feeds 重试、内核版本解析后固定、依赖冲突显式处理、构建记录保留策略 | 四元组全钉、溯源件全留、镜像 sha256 + 内核版本 + packer commit 写进 kit README、Verify、隐性依赖审计、U 盘先行 runbook |
 
 ## 六、两个参考项目与本项目工作流的关系
 
@@ -87,13 +88,13 @@ nantayo 只在"GitHub Actions 云编译骨架"层面更接近（基座同属 Ope
 
 ### 风险机理（N1 两段式特有）
 
-rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr 内核（6.12.112）。但 packit 打包时按源码 `public_funcs` 会：
+rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr 内核（25.12.7 = 6.12.122；定稿时 25.12.6 为 6.12.112）。但 packit 打包时按源码 `public_funcs` 会：
 
 1. `tar --exclude="./lib/modules/*" -xzf "$OPWRT_ROOTFS_GZ"` —— rootfs 自带模块不进镜像；
 2. `rm -rf ./lib/firmware/* ./lib/modules/*` —— 即使进镜像也清空；
-3. 释放 `modules-${KERNEL_VERSION}.tar.gz`（flippy 内核包，本分支为 6.12.121）重建 `/lib/modules`。
+3. 释放 `modules-${KERNEL_VERSION}.tar.gz`（flippy 内核包，本分支为 6.12.122）重建 `/lib/modules`。
 
-因此**最终镜像里的 BBR 模块只来自 flippy 内核包，与 rootfs 是否勾选 kmod 无关**。若 flippy 6.12.121 未把 `tcp_bbr` 编进包（模块或 builtin），`tcp_congestion_control=bbr` 会 ENOENT。这是"声明 vs 实现"的典型分叉：`.config` 写了 `=y` 不等于最终镜像有模块。
+因此**最终镜像里的 BBR 模块只来自 flippy 内核包，与 rootfs 是否勾选 kmod 无关**。若 flippy 6.12.122 未把 `tcp_bbr` 编进包（模块或 builtin），`tcp_congestion_control=bbr` 会 ENOENT。这是"声明 vs 实现"的典型分叉：`.config` 写了 `=y` 不等于最终镜像有模块。
 
 ### 两个参考仓库的实际处理
 
@@ -111,7 +112,7 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 | `kmod-tcp-bbr` | 不选 | 选（打包时被删） | 选（Layer 0） |
 | sysctl 启用 | 无 | 无 | 有，且把 bbr 置于 `99-n1-tuning.conf` 末尾防 ENOENT 阻塞前序键 |
 | 打包换模块后的存在性断言 | 不适用 | 无 | **Verify 门禁断言镜像内 `tcp_bbr.ko` 存在，缺则告警不静默** |
-| 结果 | 明确不用 | 薛定谔状态 | 闭环，但依赖 flippy 6.12.121 内核包确实含模块 |
+| 结果 | 明确不用 | 薛定谔状态 | 闭环，但依赖 flippy 6.12.122 内核包确实含模块（.121 已实证，.122 由本轮构建断言复核） |
 
 **决定：保留本分支方案。** 依据：VLESS/Vision 类 TCP 代理收益明显、成本极低；sysctl 已按失败隔离排序，最坏情况只损失 bbr 一个键；Verify 提供显式告警，不会静默失败。两个参考仓库都没有可继承的更优做法（一个绕开、一个是断链）。
 
@@ -132,7 +133,7 @@ rootfs 编译期选 `kmod-tcp-bbr=y`，编出的 `tcp_bbr.ko` 属于官方 armsr
 
 1. **首选 · 降回 cubic**：删掉 `files/etc/sysctl.d/99-n1-tuning.conf` 最后一行的 `tcp_congestion_control=bbr`（`default_qdisc=fq_codel` 保留）。其余 tuning 键在 bbr 之前，不受影响。`kmod-tcp-bbr` 可保留在 `.config`（会被打包器丢弃，无副作用）或从 Layer 0 移除。
 2. **确认 builtin 情形**：若从 flippy 内核 config 或实机 `sysctl net.ipv4.tcp_available_congestion_control` 确认 bbr 已 builtin，则无需 `.ko`，删 kmod、保留 sysctl 即可。
-3. **不推荐 · 自建内核模块**：为 flippy 内核单独编 `tcp_bbr.ko` 补进内核包，违背「不自行维护内核」纪律，破坏三元组可复现性。
+3. **不推荐 · 自建内核模块**：为 flippy 内核单独编 `tcp_bbr.ko` 补进内核包，违背「不自行维护内核」纪律，破坏四元组可复现性。
 
 触发条件与验证口径见 `n1-build-design.md` 的 Verify 门禁与待办清单。
 
@@ -239,6 +240,18 @@ tar --no-same-owner -xf ${P4_PATH}/modules-${kernel_name}.tar.gz -C /lib/modules
 1. 运行期缺模块，先 `find /lib/modules/$(uname -r) -name '<name>.ko*'`，再 `grep <name> /lib/modules/$(uname -r)/modules.builtin`；有就 `modprobe`，没有才是真缺。
 2. 真缺 → 换含该模块的 flippy 内核 tag（整包升级），或自编同版本内核+模块；不要在设备上 `apk add kmod-*`。
 3. 构建期 `.config` 里的 `kmod-*` 也不要当成"模块供给"：packit 会 `rm -rf ./lib/modules/*` 再注入 flippy 模块，烤进去的 `.ko` 全被丢掉，apk 记录却还留着 → `apk fix`/`apk upgrade` 可能把官方 6.12.112 的 ko 重新写回 `/lib/modules/6.12.112/`，凭空造出一个"旧模块目录"。这是比缺模块更隐蔽的坑。
+
+### 9.2.1 2026-12-25 变化：两套内核变成同点版本
+
+rootfs 升到 25.12.7 后，rootfs 自带内核与注入的 flippy 同为 `6.12.122`：apk 数据库里的 `kernel` 包版本从 `6.12.112~<hash>-r1` 变为 `6.12.122~<hash>-r1`，与运行内核 `6.12.122-flippy-…` 只差 vermagic 后缀。对 §9.2 三条错位的影响：
+
+- **第 2 条「版本错位」消失**：`/lib/modules/6.12.122/` 正是 `uname -r` 会去找的目录；
+- **第 1 条「依赖钉死 kernel hash」仍在**（hash 由 `.config` 决定，与官方 kmods 目录的 hash 不同）；
+- **第 3 条「ABI 错位」仍在**（官方 ko 的 vermagic 没有 `-flippy` 后缀，`insmod` 照样拒绝），但它末尾说的「凭空造出一个旧模块目录」变成了**写回同名目录、与 flippy 模块混放**——更隐蔽，故障现象从"多一个没用的目录"变成"同名文件被覆盖/混装"。
+
+结论不变：**运行期仍然不要 `apk add kmod-*`**，缺模块走「整包换内核」。
+
+补充一条 2026-12-25 的实测（纠正 §9.3 旧推断）：官方 armsr **确实**发布 kmod —— `downloads.openwrt.org/releases/25.12.7/targets/armsr/armv8/kmods/6.12.122-1-a239bdf48854e0057928df5473b82f3c/` 里就有 `kmod-tcp-bbr-6.12.122-r1.apk`（`Depends: kernel=6.12.122~a239bdf48854e0057928df5473b82f3c-r1`）。但这恰好演示了两条错位怎么咬人：**ABI hash 是 `a239bdf4…`（官方 CI 构建），本仓库自建 rootfs 记录的是另一个 hash**（run #30 时为 `352671a9…`），依赖求解直接失败；强行 `--allow-untrusted` 装进去，`tcp_bbr.ko` 的 vermagic 也不带 `-flippy`，`insmod` 报 `invalid module format`。所以纪律不变，只是理由从「源里没有」改成「源里有但装不上」。
 
 ### 9.3 处置（2026-12-12 已定）
 
