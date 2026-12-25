@@ -1,18 +1,22 @@
 name: Build RAX3000M NAND (MTK closed stack)
 
-# 分支 rax3000m-nand-mtk 专用工作流。
-# 分支名标识整条 MTK 闭源驱动栈（无线 mt_wifi、HNAT、WARP、conninfra 等），
-# 基座固定为上游 openwrt-25.12 分支 + MTK 闭源补丁 @f2a62c9，非其他发行版体系。
-# 纪律沿用 main：手动触发、防并发、清盘、两遍 defconfig + 钉线、Verify 门禁、
-# curated kit 收集、体积闸、独立 Release tag。与 main 的差异集中在源码、驱动配置、
-# kit 文件清单与 release tag，逐处标注。
+# RAX3000M NAND 现役工作流（main 分支）。
+# 2026-12-25：闭源栈并入 main 后，原 `rax3000m-nand-mtk` 分支已删除——分支名不再
+# 标识驱动栈；标识整条 MTK 闭源驱动栈（无线 mt_wifi、HNAT、WARP、conninfra 等）的
+# 是本文件 + 根 `.config` + `docs/rax3000m-mtk-build-notes.md`。
+# 基座固定为 shiyu1314/openwrt-source tag v25.12.7（10a032bd）+ MTK 闭源补丁，非其他发行版体系。
+# 纪律：手动触发、防并发、清盘、两遍 defconfig + 钉线、Verify 门禁、
+# curated kit 收集、体积闸、独立 Release tag（`rax3000m-nand-mtk-latest`，与历史开源线
+# tag `rax3000m-nand-latest` 互不覆盖——后者 r34 release 已删，tag 仅作历史里程碑）。
 #
 # 闭源引入范围（docs/rax3000m-mtk-build-notes.md §7）：
-#   - 内核 6.12.121 来自上游 openwrt-25.12 分支提交 a77c3888（未发布，无 v25.12.7）；
+#   - 基座 = shiyu1314/openwrt-source tag v25.12.7（= 官方 25.12.7 + MTK 闭源补丁，内核 6.12.122）；
+#     2026-12-25 由 v25.12.6（f2a62c9）升级：uhttpd /ubus 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8）
+#     等安全修复随 25.12.7 发布，故整树换基座（闭源驱动 tarball 哈希不变，见下 Verify 锚点）。
 #   - 406 个 999-* 内核补丁为闭源栈配套，不能只搬子集，故整体换源码树；
 #   - 闭源与开源 mt76 互斥，必须显式排除 kmod-mt7915e；
 #   - 首版纯基线，不烤 PassWall（阶段 2 再评估）；
-#   - 运行期禁止 apk add kmod-*：官方源 kmod 按 .112 编译，本树为 .121。
+#   - 运行期禁止 apk add kmod-*：官方源 kmod 按 .122 编译，本树为 .122。
 # 2026-12-13 阶段 2 启动（用户拍板）：PassWall 烤入（app+i18n+Nftables_TP+
 #   unzip），供给口径照抄 main 踩坑定案（geo/核心走页面渠道、INCLUDE_ 全钉
 #   off、passwall 双 feed 钉版 scoped 供料）。EIP197 硬件加密链暂缓（用户态
@@ -70,18 +74,18 @@ jobs:
           done
           [ "$ok" = 1 ] || { echo '::error::apt-get install 三次失败，放弃'; exit 1; }
 
-      # 源码钉死 commit，不用浮动 tag：tag v25.12.6 可被 force-push 移动，
-      # 而审核结论（docs §7.7）只对 f2a62c9 有效。优先按 SHA 拉取；GitHub 不支持
-      # 时退回 tag，但随后 hash 断言仍会拦下漂移。
+      # 源码钉死 commit（tag v25.12.7 在 shiyu1314/openwrt-source 上是轻量 tag，直接指向
+      # 10a032bd…；照旧优先按 SHA 拉取、失败退 tag，随后 hash 断言拦漂移）。
+      # 2026-12-25：旧钉 f2a62c9（v25.12.6 基座，内核 .121）→ 新钉 10a032bd（v25.12.7 基座，内核 .122）。
       - name: Clone pinned MTK closed-stack source
         run: |
           set -euo pipefail
-          PIN=f2a62c97866fffeabd2a349e7324f8d3e7bb5862
+          PIN=10a032bd64de5ace04cc28f8ad6300e4173352d0
           mkdir openwrt
           cd openwrt
           git init -q
           git remote add origin https://github.com/shiyu1314/openwrt-source.git
-          git fetch --depth 1 origin "$PIN" || git fetch --depth 1 origin tag v25.12.6
+          git fetch --depth 1 origin "$PIN" || git fetch --depth 1 origin tag v25.12.7
           git checkout -q --detach FETCH_HEAD
           GOT="$(git rev-parse HEAD)"
           [ "$GOT" = "$PIN" ] || { echo "::error::源码 commit 漂移：期望 $PIN，实得 $GOT"; exit 1; }
@@ -95,13 +99,15 @@ jobs:
         run: |
           set -euo pipefail
           check() { grep -Fq "$1" "$2" || { echo "::error::$2 中缺少锚点：$1（源码/驱动版本漂移，需重新审核）"; exit 1; }; }
-          check 'LINUX_VERSION-6.12 = .121' target/linux/generic/kernel-6.12
+          check 'LINUX_VERSION-6.12 = .122' target/linux/generic/kernel-6.12
           check 'PKG_SOURCE:=mt79xx_20250408-705eb4.tar.xz' package/mtk/drivers/mt_wifi/Makefile
           check 'PKG_HASH:=b029d7b43c498193092dc6a3c857361c8835ce34bb306561c550ac0539784a78' package/mtk/drivers/mt_wifi/Makefile
           check 'PKG_SOURCE:=mt79xx_conninfra_20250408-f2fa25.tar.xz' package/mtk/drivers/conninfra/Makefile
           check 'PKG_HASH:=3a82cfa69e68c8e584723b604dda565b2c085239ba1ac834d6d3b0ebd987e58c' package/mtk/drivers/conninfra/Makefile
           check 'PKG_SOURCE:=warp_20250408-5f71ec.tar.xz' package/mtk/drivers/warp/Makefile
           check 'PKG_HASH:=0954055e165dcb71cd2703f07b0c2d521ca3e9c8968d2b17b68e8c9a7853f9b2' package/mtk/drivers/warp/Makefile
+          # v25.12.7 钉版自证：uhttpd 包 = 修复版 2026.11.05~93b05e0b（GHSA-788h-w5m4-j5xv 修复 commit）
+          check 'PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d' package/network/services/uhttpd/Makefile
           # 该源码树删除了全部 .github 工作流；若出现新增工作流，说明源码不是审核过的那份。
           [ -z "$(ls .github/workflows 2>/dev/null)" ] \
             || { echo '::error::源码树出现工作流文件，与审核快照不符'; exit 1; }
@@ -288,7 +294,7 @@ jobs:
           done
           ( cd "$KIT" && sha256sum openwrt-* > kit-sha256sums.txt )
           {
-            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（MTK 闭源基座@f2a62c9 · MTK 闭源驱动栈，$(date -u +%Y-%m-%d)）"
+            echo "# Flash-NAND kit —— run ${GITHUB_RUN_NUMBER}（MTK 闭源基座@${SOURCE_SHA:0:7} · MTK 闭源驱动栈，$(date -u +%Y-%m-%d)）"
             echo
             cat .github/closed-driver-kit-README.md
           } > "$KIT/README.md"
@@ -330,10 +336,10 @@ jobs:
           STAMP="$(date -u +%Y%m%d-%H%M)"
           TITLE="RAX3000M NAND · MTK 闭源驱动栈 · ${STAMP} · r${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           BODY=$(printf '%s\n%s\n%s\n%s' \
-            "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：rax3000m-nand-mtk｜MTK 闭源源码基座@${SOURCE_SHA:0:12}（内核 6.12.121 + 驱动 7673）**" \
+            "**设备：RAX3000M（NAND/DDR4，MT7981B）｜分支：main｜MTK 闭源源码基座@${SOURCE_SHA:0:12}（内核 6.12.122 + 驱动 7673）**" \
             "**构建：$(date -u '+%Y-%m-%d %H:%M') UTC · run #${GITHUB_RUN_NUMBER} · 构建仓库 commit ${GITHUB_SHA:0:7}**" \
-            "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与 main 的 rax3000m-nand-latest 互不覆盖（后者 r34 release 已删，tag 仅作引入闭源驱动前最后开源版本的历史里程碑）；基座是官方 OpenWrt fork，非其他发行版体系。" \
-            "⚠️ 仅适用 RAX3000M NAND/DDR4；无预置引导件，沿用现役 preloader + fip-fit。sha256 见 kit-sha256sums.txt。运行期禁止 apk add kmod-*（官方源 kmod 为 .112，本固件内核 .121）。")
+            "⚠️ 本 tag 对应 MTK 闭源驱动栈（无线 / HNAT / WARP / conninfra），与历史开源线 tag rax3000m-nand-latest 互不覆盖（后者 r34 release 已删，tag 仅作引入闭源驱动前最后开源版本的历史里程碑）；基座是官方 OpenWrt fork，非其他发行版体系。" \
+            "⚠️ 仅适用 RAX3000M NAND/DDR4；无预置引导件，沿用现役 preloader + fip-fit。sha256 见 kit-sha256sums.txt。运行期禁止 apk add kmod-*（官方源 kmod 为 .122，本固件内核 6.12.122）。")
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" flash-nand-kit/* --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$BODY" --latest=false
