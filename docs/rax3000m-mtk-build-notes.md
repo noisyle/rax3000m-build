@@ -424,3 +424,39 @@ r36 刷机当天即完成二级路由→主路由切换（用户手动 LuCI 操�
   不含引导件、不与 main 的 kit 混刷（见 `.github/closed-driver-kit-README.md`）。
 - 前文 §60 / §91 / §228 的「不覆盖 `rax3000m-nand-latest`」是当时的 tag 命名
   设计陈述，tag 仍然存在，语义不变；r34 release 的删除状态以本节为准。
+
+## 十三、闭源基座升级 v25.12.6 → v25.12.7（2026-12-25）
+
+**动机**：uhttpd `/ubus` JSON-RPC `list` 未认证堆破坏 → root RCE
+（GHSA-788h-w5m4-j5xv，CVSS 9.8；另有 DoS 7.5 与越界读 3.7）。修复 commit
+`93b05e0b` 随 OpenWrt **25.12.7** 发布，同批还含 dnsmasq / odhcpd / busybox /
+hostapd / procd / dropbear / libubox / ucode / mbedtls / openssl / curl 修复。
+现役机（r36 出厂树）是 v25.12.6 源码编译，uhttpd 为漏洞版
+`2026.08.24~373145f7-r1`；且**核心包来自源码树、不随 feeds 刷新**，故必须换基座
+（或设备端 apk upgrade）才能带上修复。
+
+**做法**：源码 pin `f2a62c9`（shiyu@v25.12.6，内核 6.12.121）→
+`10a032bd`（shiyu@**v25.12.7**，内核 **6.12.122**）。shiyu 的 v25.12.7 tag
+是轻量 tag，直接指向该 commit；workflow 仍按 SHA 拉取、tag 仅作回退。
+
+| 项 | 变更 |
+|---|---|
+| workflow `PIN` | `f2a62c9…` → `10a032bd…`；tag 回退 `v25.12.6` → `v25.12.7` |
+| 内核锚 | `LINUX_VERSION-6.12 = .121` → `.122` |
+| 新增锚（供应链） | `PKG_SOURCE_VERSION:=93b05e0b…`（uhttpd Makefile）——基座一旦退回旧树，构建 1 分钟内红灯 |
+| 驱动 tarball | 三件 `PKG_SOURCE`/`PKG_HASH` 在 v25.12.7 树中**逐字未变**（mt_wifi `mt79xx_20250408-705eb4`、conninfra `…-f2fa25`、warp `…-5f71ec`），已远程核对 |
+| kit README / Release 文案 | 基座 SHA 改为变量 `${SOURCE_SHA:0:7}`（不再硬编码），内核文案 6.12.122 |
+| 其它 | `package/mtk/{applications,drivers}` 结构、`luci-app-mtwifi-cfg`、feeds 钉版均照旧；树仍无 `.github/workflows`（门禁不变） |
+
+**未做**：未编译、未刷机。下次构建要整轮验收（r36 那套核对：manifest /
+passwall 6 件套 / INCLUDE_ 16 / 体积闸 / uhttpd 版本 + 实机 LuCI·无线·转发·
+代理·出口 trace），内核换了 .121→.122，闭源驱动 tarball 未变但 ABI 与
+kmod 一并重编，**不可沿用 r36 结论**。
+
+**现役机**：用户手动 `apk update && apk upgrade`（25.12.6 feed 已回填
+uhttpd `2026.11.05~93b05e0b-r3` 等修复包，85 包、无 kmod/kernel）。
+本节只影响「下次从 main 构建出的镜像」，不改变现役机任何配置。
+
+**与 §12.6 的关系**：升级动手时误推到已删除的 `rax3000m-nand-mtk` 分支（该分支在
+§12.6 已清理），发现后把改动 cherry-pick 回 main，并把误建的远端分支再次删除；
+本节的 PIN/锚点/文案改动以 main 为准，分支上那份已被丢弃。
