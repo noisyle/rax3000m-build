@@ -97,8 +97,8 @@ manifest diff 逐包核对（移除 20：bash/wget-ssl/ip-full/eip93 + 上述跟
 
 ## 七、产物验证方法论（每次构建后执行）
 
-1. **CI 防呆全绿**：defconfig 后六项 grep 校验（设备符号 / DTS 布局 / USE_APK /
-   kmod-nft-tproxy / kmod-tun / eip93 不得为 y），任何一项失败 1 分钟内快速失败。
+1. **CI 防呆全绿**：defconfig 后逐项 grep 校验（设备符号 / DTS 布局 / USE_APK /
+   kmod-nft-tproxy / kmod-tun / eip93 不得为 y / uhttpd 修复版版本断言），任何一项失败 1 分钟内快速失败。
 2. **体积对照**：sysupgrade.bin 与基线/预期对比，异常缩小也要查 diff（可能丢了不该丢的）。
 3. **manifest diff**：与上一版逐包对比，精确核对增删项与预期清单一致。
 4. **SHA256 三方核对**：构建产出的 sha256sums ↔ 实际下载文件 ↔ 档案记录值。

@@ -104,6 +104,11 @@ jobs:
           grep -q 'reg = <0x50000 0xfb0000>' target/linux/ramips/dts/mt7621_phicomm_k2p.dts \
             || { echo '::error::DTS 覆盖未生效：K2P 公版布局（firmware@0x50000）丢失，将产出 0xa0000 布局固件——OpBoot 默认布局刷入会 panic 循环重启'; exit 1; }
           echo 'OK: DTS = breed 公版布局（firmware@0x50000）'
+          # 基座自证：uhttpd 必须为修复版 2026.11.05~93b05e0b（v25.12.7 起），
+          # 否则 /ubus 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8）仍在。
+          grep -q '^PKG_SOURCE_VERSION:=93b05e0b65d91c23c5aa8fdde378df1f174ec71d$' package/network/services/uhttpd/Makefile \
+            || { echo '::error::uhttpd 不是修复版：基座 tag 未升到 v25.12.7，/ubus 未认证 RCE（GHSA-788h-w5m4-j5xv）仍在'; exit 1; }
+          echo 'OK: uhttpd = 2026.11.05~93b05e0b（/ubus RCE 已修）'
           grep -q '^CONFIG_USE_APK=y' .config \
             || { echo '::error::USE_APK 未生效：apk 源列表 /etc/apk/repositories.d/distfeeds.list 不会生成，换源脚本将失效'; exit 1; }
           echo 'OK: USE_APK=y（apk 包管理器）'

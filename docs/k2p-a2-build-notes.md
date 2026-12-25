@@ -1,17 +1,21 @@
 # K2P A2 构建工程化与远程运维经验
 
 > 汇集 build 仓库 workflow 设计、OpenWrt 构建机制细节、预置脚本经验、以及
-> "从工作电脑远程运维 OpenWrt 设备"的踩坑记录。基座：OpenWrt 25.12.6（apk 包管理），
+> "从工作电脑远程运维 OpenWrt 设备"的踩坑记录。基座：OpenWrt 25.12.7（apk 包管理），
 > GitHub Actions `ubuntu-24.04` runner，单 job 构建 ~2 小时。
+>
+> **基座版本史**：25.12.6（2026-11 起）→ **25.12.7（2026-12-25）**。升因：uhttpd `/ubus`
+> 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8）等安全修复随 25.12.7 发布；内核
+> 6.12.112 → 6.12.122。下一次构建起固件自带修复版 uhttpd，Verify 门禁加了版本断言。
 
 ## 一、workflow 结构（本仓库 build.yml）
 
 ```
-Checkout → Install toolchain → Clone OpenWrt v25.12.6 → Setup feeds (official)
+Checkout → Install toolchain → Clone OpenWrt v25.12.7 → Setup feeds (official)
 → Apply config（仓库根 .config → openwrt/.config）
 → Apply rootfs overlay files（files/ → openwrt/files/）
 → Apply target DTS override（DTS 直接覆盖源码树）
-→ Defconfig → Verify target device（六项防呆）
+→ Defconfig → Verify target device（逐项防呆）
 → Download sources → Compile（-j$(nproc) 失败回退 -j1 V=s）
 → Show firmware output → Upload artifact
 ```
@@ -19,7 +23,7 @@ Checkout → Install toolchain → Clone OpenWrt v25.12.6 → Setup feeds (offic
 ### 防呆清单（Verify target device 步骤，1 分钟内快速失败）
 
 `make defconfig` 会**静默丢弃**不满足条件的符号（如缺 `TARGET_MULTI_PROFILE=y`
-时设备符号被丢、回退默认机型），白费数小时构建。六项 grep 防呆：
+时设备符号被丢、回退默认机型），白费数小时构建。逐项 grep 防呆：
 
 | # | 校验 | 防的是什么 |
 |---|---|---|
@@ -29,6 +33,7 @@ Checkout → Install toolchain → Clone OpenWrt v25.12.6 → Setup feeds (offic
 | 4 | `kmod-nft-tproxy=y` | 透明代理 TPROXY 模式缺内核模块 |
 | 5 | `kmod-tun=y` | TUN/TAP 设备缺失 |
 | 6 | `kmod-crypto-hw-eip93` **不得为 y** | 精简项被 target DEFAULT 回填（注意：只拦 y 不拦 m，见 §四） |
+| 7 | 源码树 uhttpd `PKG_SOURCE_VERSION:=93b05e0b…` | 基座 tag 未升到 v25.12.7 → `/ubus` 未认证堆破坏 RCE（GHSA-788h-w5m4-j5xv，CVSS 9.8） |
 
 ### runner 网络加固（故障史驱动）
 
